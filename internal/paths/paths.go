@@ -63,6 +63,7 @@ type Layout struct {
 	// the daemon writes it: <StateDir>/agents.json
 	StoppedAgents string
 	Relays        string // <StateDir>/relays.json
+	Nicknames     string // <StateDir>/nicknames.json — the nicknames (呼び名) of live sessions; only the daemon writes it
 	RelayOut      string // <StateDir>/relay-out — relay.prepare's packages (relay source)
 	RelayIn       string // <StateDir>/relay — received packages and relay documents (relay target)
 	UsageIndex    string // <StateDir>/usage-index.json — the usage counted from the transcripts; only the daemon writes it
@@ -140,6 +141,7 @@ func resolve(home string, isolated bool) (*Layout, error) {
 	l.ScheduleRuns = filepath.Join(l.StateDir, "schedule-runs")
 	l.StoppedAgents = filepath.Join(l.StateDir, "agents.json")
 	l.Relays = filepath.Join(l.StateDir, "relays.json")
+	l.Nicknames = filepath.Join(l.StateDir, "nicknames.json")
 	l.RelayOut = filepath.Join(l.StateDir, "relay-out")
 	l.RelayIn = filepath.Join(l.StateDir, "relay")
 	l.UsageIndex = filepath.Join(l.StateDir, "usage-index.json")

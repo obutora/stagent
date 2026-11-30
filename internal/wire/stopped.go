@@ -49,13 +49,16 @@ const (
 )
 
 // StoppedAgent is an agent whose session went away under it. The list is
-// ordered newest found_at first, then newest started_at.
+// ordered newest found_at first, then newest started_at. Nickname is the
+// old session's (Session.Nickname), which the session stopped.resume
+// starts takes over.
 type StoppedAgent struct {
 	ID             string `json:"id"` // the old session's id
 	Harness        string `json:"harness"`
 	ConversationID string `json:"conversation_id"`
 	Cwd            string `json:"cwd"`
 	Title          string `json:"title,omitempty"`
+	Nickname       string `json:"nickname,omitempty"`
 	TaskID         string `json:"task_id,omitempty"`
 	StartedAt      int64  `json:"started_at"` // unix ms, the old session's
 	FoundAt        int64  `json:"found_at"`   // unix ms, when the daemon found it stopped

@@ -118,6 +118,11 @@ type Session struct {
 	// Relay is the relay trace of the session's conversation (omitted:
 	// none; CapRelay).
 	Relay *RelayLinks `json:"relay,omitempty"`
+	// Nickname is the name the user gave the session (呼び名; omitted:
+	// none), set with session.set_nickname. The daemon keeps it while the
+	// session lives, across its own restarts; apps show it in place of
+	// any title.
+	Nickname string `json:"nickname,omitempty"`
 }
 
 // Question is a choice question an agent asked through its question tool

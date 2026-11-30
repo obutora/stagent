@@ -244,6 +244,10 @@ type Daemon struct {
 	// relays: the relay trace (relays.go), oldest recorded first.
 	relays []relayLink
 
+	// nicknames: the nicknames of live sessions, by session id, as
+	// nicknames.json keeps them (nicknames.go).
+	nicknames map[string]string
+
 	shutdown     chan struct{}
 	shutdownOnce sync.Once
 	wg           sync.WaitGroup
@@ -421,6 +425,8 @@ func New(opts Options) (*Daemon, error) {
 		resumed: map[string]string{},
 
 		relays: relays,
+
+		nicknames: map[string]string{},
 	}
 	// Errors of a private API turned off while the daemon was down.
 	for _, h := range privateAPIHarnesses {
@@ -439,6 +445,7 @@ func New(opts Options) (*Daemon, error) {
 	})
 	d.restoreChat()
 	d.restoreAgents()
+	d.restoreNicknames()
 	// A preparing task's holder registers again shortly after a restart;
 	// the review fails those whose session does not come back. A removal
 	// the restart cut short is over: the task is ready again, its stage
@@ -647,8 +654,9 @@ func (d *Daemon) serveConn(nc net.Conn) {
 // agentRefusal is the error for the methods a connection from a coding
 // agent's process tree may not call (ADR 0004): those that change settings
 // or stop the daemon, those that change tasks, schedules or stopped agents
-// (or start one: stopped.claim), session.end, which ends a session, and
-// relay.record and relay.forget, which change the relay trace.
+// (or start one: stopped.claim), session.end, which ends a session,
+// session.set_nickname, which names one, and relay.record and
+// relay.forget, which change the relay trace.
 // Hooks, holders and readers (task.list, schedule.list included) are
 // served.
 func (d *Daemon) agentRefusal(cs *connState) *wire.Error {
@@ -668,7 +676,7 @@ func (d *Daemon) handle(ctx context.Context, cs *connState, m *wire.Msg) (any, e
 		wire.MethodScheduleUpdate, wire.MethodScheduleRemove, wire.MethodSchedulePause, wire.MethodScheduleResume,
 		wire.MethodScheduleRunNow,
 		wire.MethodStoppedRemove, wire.MethodStoppedClaim, wire.MethodStoppedUnclaim,
-		wire.MethodSessionEnd,
+		wire.MethodSessionEnd, wire.MethodSessionSetNickname,
 		wire.MethodRelayRecord, wire.MethodRelayForget:
 		if werr := d.agentRefusal(cs); werr != nil {
 			return nil, werr
@@ -936,6 +944,14 @@ func (d *Daemon) handle(ctx context.Context, cs *connState, m *wire.Msg) (any, e
 		// without holding up the connection's other requests meanwhile.
 		go func() { cs.c.ReplyResult(m.ID, struct{}{}, d.sessionEnd(p)) }()
 		return rpc.Async, nil
+
+	// bridge → daemon (a session's nickname)
+	case wire.MethodSessionSetNickname:
+		var p wire.SessionNicknameParams
+		if err := rpc.Decode(m, &p); err != nil {
+			return nil, err
+		}
+		return struct{}{}, d.setNickname(p)
 
 	// install / doctor → daemon
 	case wire.MethodDaemonStatus:

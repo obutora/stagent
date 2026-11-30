@@ -450,6 +450,39 @@ func TestHangupIsRecordedAndPresenceFileReported(t *testing.T) {
 	waitExit(t, done)
 }
 
+// The nickname the daemon sends (holder.nickname) is the session's in
+// session.info and in the next registration.
+func TestNicknameFromDaemon(t *testing.T) {
+	l := isolate(t)
+	d := startFakeDaemon(t, l)
+	id, done := startDetached(t, l, 80, 24, "sh", "-c", "read x")
+	isRegister := func(m *wire.Msg) bool { return m.Method == wire.MethodHolderRegister }
+	from := 0
+	d.waitFor(t, &from, "holder.register", isRegister)
+	d.notifyHolders(t, wire.MethodHolderNickname, wire.SessionNicknameParams{ID: id, Nickname: "ビルド係"})
+	c := dialHolder(t, l, id)
+	for deadline := time.Now().Add(testTimeout); ; time.Sleep(10 * time.Millisecond) {
+		var s wire.Session
+		if err := c.call(t, wire.MethodSessionInfo, wire.SessionRef{ID: id}, &s); err != nil {
+			t.Fatal(err)
+		}
+		if s.Nickname == "ビルド係" {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("session.info nickname %q", s.Nickname)
+		}
+	}
+	d.dropConnections()
+	var s wire.Session
+	json.Unmarshal(d.waitFor(t, &from, "holder.register again", isRegister).Params, &s)
+	if s.Nickname != "ビルド係" {
+		t.Fatalf("registered again with nickname %q", s.Nickname)
+	}
+	c.call(t, wire.MethodSessionInput, wire.InputParams{ID: id, Submit: true}, nil)
+	waitExit(t, done)
+}
+
 // attached follows the clients attached through session.attach: the
 // daemon learns each change between none and some, session.info and a
 // re-registration carry the current value, and replacing an attachment or

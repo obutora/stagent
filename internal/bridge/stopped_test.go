@@ -57,13 +57,14 @@ func (d *stoppedDaemon) state() (claims, unclaims []wire.StoppedClaimParams, cal
 func stoppedAgent(cwd string) *wire.StoppedAgent {
 	return &wire.StoppedAgent{
 		ID: stoppedID, Harness: wire.HarnessClaude, ConversationID: "conv-a.1", Cwd: cwd,
-		TaskID: "task1", Reason: wire.StoppedReboot,
+		Nickname: "調査", TaskID: "task1", Reason: wire.StoppedReboot,
 	}
 }
 
 // stopped.resume claims the stopped agent for a new session and starts it:
 // a kept shell in the agent's cwd, tied to its task, whose /bin/sh runs the
-// harness's resume command and then the login shell (quoted).
+// harness's resume command and then the login shell (quoted). The session
+// has the agent's nickname.
 func TestStoppedResumeStartsKeptShell(t *testing.T) {
 	cwd := t.TempDir()
 	t.Setenv("SHELL", "/opt/it's/zsh")
@@ -78,7 +79,7 @@ func TestStoppedResumeStartsKeptShell(t *testing.T) {
 		t.Fatalf("claims %+v, unclaims %+v", claims, unclaims)
 	}
 	id := claims[0].SessionID
-	if res.Existed || res.Session.ID != id {
+	if res.Existed || res.Session.ID != id || res.Session.Nickname != "調査" {
 		t.Fatalf("resume = %+v, want new session %s", res, id)
 	}
 	want := []string{

@@ -55,6 +55,7 @@ type runningAgent struct {
 	ConversationID string `json:"conversation_id"`
 	Cwd            string `json:"cwd"`
 	Title          string `json:"title,omitempty"`
+	Nickname       string `json:"nickname,omitempty"`
 	TaskID         string `json:"task_id,omitempty"`
 	StartedAt      int64  `json:"started_at"`
 	EndedAt        int64  `json:"ended_at,omitempty"`
@@ -182,7 +183,7 @@ func (d *Daemon) restoreAgents() {
 func stoppedOf(a runningAgent, reason string, now int64) wire.StoppedAgent {
 	return wire.StoppedAgent{
 		ID: a.ID, Harness: a.Harness, ConversationID: a.ConversationID, Cwd: a.Cwd,
-		Title: a.Title, TaskID: a.TaskID, StartedAt: a.StartedAt, FoundAt: now, Reason: reason,
+		Title: a.Title, Nickname: a.Nickname, TaskID: a.TaskID, StartedAt: a.StartedAt, FoundAt: now, Reason: reason,
 	}
 }
 
@@ -286,7 +287,7 @@ func (d *Daemon) noteAgentLocked(s *session) {
 	if !s.ended && s.s.RunID == "" && harness.Known(s.s.Harness) && s.s.ConversationID != "" {
 		a := runningAgent{
 			ID: id, Harness: s.s.Harness, ConversationID: s.s.ConversationID, Cwd: s.s.Cwd,
-			Title: s.s.Title, TaskID: s.s.TaskID, StartedAt: s.s.StartedAt,
+			Title: s.s.Title, Nickname: s.s.Nickname, TaskID: s.s.TaskID, StartedAt: s.s.StartedAt,
 		}
 		if r == nil {
 			r = &agentRec{}
@@ -333,7 +334,8 @@ func (d *Daemon) noteAgentLocked(s *session) {
 // comes back, as the agent's harness for a shell session (which the probe
 // returns to the shell once the agent is gone). A stopped agent of its id
 // (its holder was taken for gone) is running after all, and the stopped
-// agent a stopped.resume claimed for it is continued.
+// agent a stopped.resume claimed for it is continued; the session takes
+// over the nickname of either when it has none.
 func (d *Daemon) adoptAgentLocked(s *session) {
 	if !stoppedServed {
 		return
@@ -347,11 +349,13 @@ func (d *Daemon) adoptAgentLocked(s *session) {
 	for _, st := range slices.Clone(d.stopped) {
 		if st.ID == id {
 			conv, agent = st.ConversationID, st.Harness
+			d.takeNicknameLocked(s, st.ID)
 			changed = d.dropStoppedLocked(st.ID, id) || changed
 		}
 	}
 	for sid, c := range d.claims {
 		if c.session == id {
+			d.takeNicknameLocked(s, sid)
 			changed = d.dropStoppedLocked(sid, id) || changed
 		}
 	}
@@ -367,6 +371,18 @@ func (d *Daemon) adoptAgentLocked(s *session) {
 		s.s.Harness = agent
 		s.agentSeen, s.missed = false, 0
 		d.startProbeLocked()
+	}
+}
+
+// takeNicknameLocked gives s, when it has no nickname, that of stopped
+// agent id.
+func (d *Daemon) takeNicknameLocked(s *session, id string) {
+	if s.s.Nickname != "" {
+		return
+	}
+	if i := slices.IndexFunc(d.stopped, func(st wire.StoppedAgent) bool { return st.ID == id }); i >= 0 && d.stopped[i].Nickname != "" {
+		s.s.Nickname = d.stopped[i].Nickname
+		d.storeNicknameLocked(s.s.ID, s.s.Nickname)
 	}
 }
 

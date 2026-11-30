@@ -35,6 +35,10 @@ const (
 	MethodConfigSet             = "config.set"
 	MethodNotifyTest            = "notify.test"
 	MethodPresenceSet           = "presence.set"
+	// session.set_nickname (since 0.29.0) sets or removes a session's
+	// nickname (SessionNicknameParams → {}); refused to coding agents'
+	// process trees.
+	MethodSessionSetNickname = "session.set_nickname"
 
 	// Notifications (server → app).
 	NotifyEvent          = "event"           // Event
@@ -57,11 +61,12 @@ var DaemonMethods = map[string]bool{
 	MethodPresenceSet: true, MethodTaskList: true, MethodTaskSetup: true,
 	MethodScheduleList: true, MethodScheduleCreate: true, MethodScheduleRuns: true, MethodSchedulePreview: true,
 	MethodScheduleUpdate: true, MethodScheduleRemove: true, MethodSchedulePause: true, MethodScheduleResume: true,
-	MethodScheduleRunNow: true,
-	MethodScheduleOutput: true,
-	MethodUsageGet:       true,
-	MethodStoppedRemove:  true,
-	MethodRelayRecord:    true,
+	MethodScheduleRunNow:     true,
+	MethodScheduleOutput:     true,
+	MethodUsageGet:           true,
+	MethodStoppedRemove:      true,
+	MethodSessionSetNickname: true,
+	MethodRelayRecord:        true,
 }
 
 // HolderMethods are forwarded by the bridge to the session's holder.
@@ -342,6 +347,14 @@ type PresenceSetParams struct {
 	Foreground bool `json:"foreground"`
 }
 
+// SessionNicknameParams is session.set_nickname: Nickname is the session's
+// new nickname, which the daemon trims ("": none). Also the
+// holder.nickname notification, with the nickname as the daemon keeps it.
+type SessionNicknameParams struct {
+	ID       string `json:"id"`
+	Nickname string `json:"nickname"`
+}
+
 type ConfigResult struct {
 	Config Config       `json:"config"`
 	Notify NotifyStatus `json:"notify"`
@@ -428,6 +441,11 @@ const (
 	// the watch (one per question in force). Holders before 0.20.0 ignore
 	// it: their sessions' questions go with the next hook only.
 	MethodHolderQuestionWatch = "holder.question_watch"
+	// daemon → holder notification, SessionNicknameParams (since
+	// 0.29.0): the session's nickname changed, or differs from the one the
+	// holder registered with. The holder answers session.info with it;
+	// holders before 0.29.0 ignore it.
+	MethodHolderNickname = "holder.nickname"
 
 	// `stagent explain --session` → holder, ScreenExplainParams →
 	// ScreenExplain: the holder reads its screen with the screen rules it

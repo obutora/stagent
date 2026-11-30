@@ -165,6 +165,9 @@ func (d *Daemon) holderRegister(cs *connState, ws wire.Session) (wire.HolderRegi
 		if ws.Harness == wire.HarnessOther {
 			ws.Harness = s.s.Harness
 		}
+		// The nickname is the daemon's; the holder only mirrors it.
+		held := ws.Nickname
+		ws.Nickname = s.s.Nickname
 		state, source := s.s.State, s.s.StateSource
 		s.s = ws
 		s.s.State, s.s.StateSource, s.s.StateSince = state, source, s.since.At
@@ -173,6 +176,9 @@ func (d *Daemon) holderRegister(cs *connState, ws wire.Session) (wire.HolderRegi
 		s.track = s.track.holderInput(ws.LastInputAt).holderReport(ws.State, ws.StateSource, now)
 		d.recomputeLocked(s, true)
 		d.sessionChangedLocked(s)
+		if held != s.s.Nickname {
+			d.sendNicknameLocked(s)
+		}
 		// A holder that reconnected while an approval was pending
 		// watches for its prompt again, and for the question in force.
 		if s.promptGen != 0 {
@@ -183,11 +189,19 @@ func (d *Daemon) holderRegister(cs *connState, ws wire.Session) (wire.HolderRegi
 		}
 		return res, nil
 	}
+	// A session that was taken for lost and registers again is the same
+	// session: it keeps its nickname.
+	held, nick := ws.Nickname, d.nicknames[ws.ID]
 	if old := d.sessions[ws.ID]; old != nil {
 		old.stopTimers()
+		if nick == "" {
+			nick = old.s.Nickname
+		}
 	}
 	s := &session{s: ws, holder: cs, base: ws.Harness, taskWant: ws.TaskID, cwd: cwd}
 	s.s.TaskID = d.taskOfLocked(s)
+	s.s.Nickname = nick
+	d.storeNicknameLocked(ws.ID, nick)
 	// Its chat message from before a daemon restart is on the phone:
 	// resolved when the session settles.
 	if d.chatSent[ws.ID] {
@@ -201,6 +215,9 @@ func (d *Daemon) holderRegister(cs *connState, ws wire.Session) (wire.HolderRegi
 	s.logged = s.s.State
 	d.sessions[ws.ID] = s
 	d.adoptAgentLocked(s)
+	if held != s.s.Nickname {
+		d.sendNicknameLocked(s)
+	}
 	// A holder re-registering with a restarted daemon already has its
 	// session_started in the log.
 	known := d.log.Any(func(e *wire.Event) bool {
@@ -372,6 +389,8 @@ func (d *Daemon) holderGoneLocked(cs *connState) {
 // user closing a passthrough session's console).
 func (d *Daemon) endLocked(s *session, exitCode int, lost, hungUp bool) {
 	s.ended = true
+	// Its nickname stays while it is listed, but not past a restart.
+	d.storeNicknameLocked(s.s.ID, "")
 	code := exitCode
 	s.s.ExitCode = &code
 	s.s.Attached = false // its holder and clients are gone

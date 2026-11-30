@@ -31,7 +31,8 @@ const (
 // notifyLocked emits a notification event about s (nil: a hook of a
 // program not started through stagent) and pushes it when it qualifies
 // (see above). push, when non-nil, replaces the pushed copy. Both carry
-// the session id.
+// the session id. The pushed copy names the session by its task and its
+// sessionLabel, or by its nickname alone when it has one.
 func (d *Daemon) notifyLocked(s *session, n wire.NotificationData, push *wire.NotificationData) {
 	if quietInRuns(s, n.Reason) {
 		return
@@ -48,6 +49,9 @@ func (d *Daemon) notifyLocked(s *session, n wire.NotificationData, push *wire.No
 	p := *push
 	p.SessionID = s.s.ID
 	p.TaskLabel = d.taskLabelLocked(s)
+	if s.s.Nickname != "" {
+		p.Title, p.TaskLabel = s.s.Nickname, ""
+	}
 	cfg := d.eff.Notify
 	if !notify.Enabled(cfg) || !notify.Wants(cfg, p) || cfg.SkipWhenClaudeAppNotifies && s.remoteControl {
 		return

@@ -226,11 +226,12 @@ func TestPartsPackUnpack(t *testing.T) {
 	if _, err := Unpack(pkg, in, nil); err != nil {
 		t.Fatal(err)
 	}
-	st, err := os.Stat(filepath.Join(in, TreeDir, task.RelayUntracked, "sub", "deep", "run.sh"))
-	if err != nil || st.Mode()&0o100 == 0 {
-		t.Fatalf("unpacked script %v, %v", st, err)
-	}
 	if runtime.GOOS != "windows" {
+		// Windows has no execute bit.
+		st, err := os.Stat(filepath.Join(in, TreeDir, task.RelayUntracked, "sub", "deep", "run.sh"))
+		if err != nil || st.Mode()&0o100 == 0 {
+			t.Fatalf("unpacked script %v, %v", st, err)
+		}
 		if target, err := os.Readlink(filepath.Join(in, TreeDir, task.RelayUntracked, "sub", "link")); err != nil || target != "deep/run.sh" {
 			t.Fatalf("unpacked link %q, %v", target, err)
 		}

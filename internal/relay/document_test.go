@@ -75,7 +75,9 @@ func TestDocumentFromFixtures(t *testing.T) {
 			if strings.Contains(doc, c.thinking) {
 				t.Errorf("thinking %q in the document", c.thinking)
 			}
-			if c.touched != "" && !strings.Contains(doc, "- `"+c.touched+"`\n") {
+			// The fixtures' paths are POSIX ones, not absolute on Windows;
+			// TestDocumentTouchedPaths covers the host's own paths.
+			if c.touched != "" && os.PathSeparator == '/' && !strings.Contains(doc, "- `"+c.touched+"`\n") {
 				t.Errorf("touched file %q not listed", c.touched)
 			}
 			if res.Images != len(c.images) {
@@ -90,6 +92,31 @@ func TestDocumentFromFixtures(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// Touched files are listed relative to the worktree's root when inside
+// it, "/" separated, else as the tool wrote them — in the host's own
+// paths, so on Windows too.
+func TestDocumentTouchedPaths(t *testing.T) {
+	root := t.TempDir()
+	outside := filepath.Join(t.TempDir(), "notes.txt")
+	src := docSource(wire.HarnessClaude)
+	src.Repo, src.Cwd, src.CwdRel = root, filepath.Join(root, "app"), "app"
+	es := []transcript.Entry{{Role: transcript.RoleTool, ToolName: "Edit", Touched: []string{
+		filepath.Join(root, "app", "main.go"),
+		filepath.Join("lib", "util.go"),
+		filepath.Join(root, "README.md"),
+		outside,
+		filepath.Join(root, "app", "main.go"),
+	}}}
+	dir := t.TempDir()
+	if _, err := WriteDocument(dir, DocInput{Lang: wire.LangEn, Source: src, Entries: es, Tree: &TreeState{}}); err != nil {
+		t.Fatal(err)
+	}
+	want := "- `app/main.go`\n- `app/lib/util.go`\n- `README.md`\n- `" + outside + "`\n\n"
+	if doc := readDoc(t, dir); !strings.Contains(doc, want) {
+		t.Errorf("touched files not\n%s\nin\n%s", want, doc)
 	}
 }
 

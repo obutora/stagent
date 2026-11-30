@@ -623,6 +623,14 @@ func (h *Holder) session() wire.Session {
 	return h.sess
 }
 
+// setNickname takes the session's nickname as the daemon keeps it
+// (holder.nickname), for session.info.
+func (h *Holder) setNickname(nick string) {
+	h.mu.Lock()
+	h.sess.Nickname = nick
+	h.mu.Unlock()
+}
+
 func (h *Holder) isEnded() bool {
 	h.mu.Lock()
 	defer h.mu.Unlock()

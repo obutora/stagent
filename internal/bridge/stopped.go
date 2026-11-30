@@ -103,6 +103,9 @@ func (b *Bridge) doStoppedResume(p wire.StoppedResumeParams) (*wire.StoppedResum
 	if err != nil {
 		return fail(err)
 	}
+	// The daemon gives the session the agent's nickname as it registers;
+	// the holder's answer does not have it yet.
+	s.Nickname = a.Nickname
 	return &wire.StoppedResumeResult{Session: *s}, nil
 }
 

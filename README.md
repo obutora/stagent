@@ -204,7 +204,7 @@ out of Windows still end them. `stagent doctor` reports it under
 
 A restart of the host ends every session. On Linux and macOS the daemon
 keeps a note of the coding agent running in each session (harness,
-conversation, directory, title, task; `~/.ssh-term/agent/state/agents.json`,
+conversation, directory, title, nickname, task; `~/.ssh-term/agent/state/agents.json`,
 mode 0600) together with the boot it was written in. When it starts after
 a reboot, those agents are listed in the app as stopped agents (止まった
 agent), and so is an agent whose session vanished otherwise — its holder
@@ -217,9 +217,15 @@ directory, tied to the same task, running the harness's resume command
 `opencode --standalone --session <id>`, `grok --resume <id>`,
 `agy --conversation <id>`), and your
 login shell when the
-agent exits. A stopped agent stays listed until it is resumed, removed,
-continued some other way, or for 7 days. Coding agents cannot resume or
-remove them.
+agent exits; it keeps the stopped agent's nickname. A stopped agent stays
+listed until it is resumed, removed, continued some other way, or for 7
+days. Coding agents cannot resume or remove them.
+
+A nickname (呼び名) you give an agent or a kept shell in the app is kept by
+the daemon (`~/.ssh-term/agent/state/nicknames.json`, mode 0600) and shown
+on every app connected to the host, and in place of the session's name in
+push notifications. It outlives restarts of the daemon, stagent updates
+included, and goes when the session ends. Coding agents cannot set it.
 
 ## Usage and limit windows
 

@@ -3,6 +3,25 @@
 Each release's section is its GitHub release notes (`scripts/release.sh`
 publishes it with the binaries).
 
+## 0.29.0
+
+### Added
+
+- Nicknames (呼び名, #2003): `session.set_nickname {id, nickname}` → `{}`
+  names a session — an agent or a kept shell — and `Session.nickname`
+  carries the name to every app connected to the host (`watch`,
+  `session.updated`, `sessions.list`, and `session.info` through the new
+  daemon → holder `holder.nickname`). The nickname is trimmed; empty
+  removes it; a line break, a control character or more than 40
+  characters is `bad_request`, an unknown session `not_found`, and a
+  coding agent's process tree is refused (`agent_refused`). The daemon
+  keeps the nicknames of live sessions in `state/nicknames.json`, so they
+  outlive its restarts (an update included); a session's goes when it
+  ends. A stopped agent keeps its session's (`StoppedAgent.nickname`)
+  and the session `stopped.resume` starts takes it over; a relay target
+  does not. Pushes name a session with a nickname by it alone (`<host> ·
+  <nickname>`), in place of its task and harness · folder.
+
 ## 0.28.0
 
 ### Added

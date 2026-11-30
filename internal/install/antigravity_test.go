@@ -5,6 +5,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -201,7 +202,8 @@ func TestAntigravityHooksKeepOtherGroups(t *testing.T) {
 	if g := readAgyGroup(t, path); len(g) != 5 {
 		t.Fatalf("stagent's group %v", g)
 	}
-	if st, err := os.Stat(path); err != nil || st.Mode().Perm() != 0o644 {
+	// Windows has no permission bits: Go reports 0666 for any writable file.
+	if st, err := os.Stat(path); err != nil || runtime.GOOS != "windows" && st.Mode().Perm() != 0o644 {
 		t.Errorf("mode %v, %v: the file's own mode is kept", st.Mode(), err)
 	}
 	if r := te.integrate(t, integrateOpts{apply: true, harness: []string{wire.HarnessAntigravity}}); len(r.Changes) != 0 {

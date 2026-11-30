@@ -57,7 +57,8 @@ their commands in), or from one it could not check: it exited first, or
 its parents were more than 256 deep or kept changing (ADR 0004). A
 holder answers whatever such a connection asks first with it and closes
 the connection; the daemon refuses `config.set`, `presence.set`,
-`notify.test`, `daemon.shutdown`, the methods that change tasks
+`notify.test`, `daemon.shutdown`, `session.set_nickname` (since 0.29.0),
+the methods that change tasks
 (`task.register`, `task.progress`, `task.forget`, `task.setup`,
 `task.await_setup`) and those that change
 schedules (`schedule.create`, `schedule.update`, `schedule.remove`,
@@ -115,9 +116,10 @@ created its stdin pipe — the app — ends.
   app never offers part of its features to an older host.
 - Apart from `host_id` (below), a key missing from an answer is read as
   its default, never as a sign of an older host. A method an older host
-  answers `unknown_method` (`host_screen.*`, `usage.get`) is shown as
-  needing the stagent update only as a safety net: such a host is older
-  than the pin and is updated as a whole anyway.
+  answers `unknown_method` (`host_screen.*`, `usage.get`,
+  `session.set_nickname`) is shown as needing the stagent update only as
+  a safety net: such a host is older than the pin and is updated as a
+  whole anyway.
 - `protocol` stays 1. Raising it would make every app already released
   treat a newer host as needing an install it cannot do (the host's
   version is newer than its pin), so those apps could no longer open it.
@@ -937,7 +939,8 @@ costs API usage).
 The daemon keeps a record of the agent of every live session — not
 ended, not a schedule run, an agent harness (not `other`) with a
 `conversation_id` — with its harness, conversation, `cwd`, `title`,
-`task_id` and `started_at`, updated with each `session.updated`. It keeps
+`nickname` (since 0.29.0), `task_id` and `started_at`, updated with each
+`session.updated`. It keeps
 them in `state/agents.json` (`{boot_id, saved_at, running: [record],
 stopped: [StoppedAgent]}`, mode 0600, written like `tasks.json` about a
 second after a change and when the daemon stops) with the id of the host's
@@ -996,8 +999,9 @@ login shell (`SHELL` of that environment, `/bin/sh` when unset) in the same
 session. `trap : INT` keeps the wrapper going when a SIGINT reaches the
 process group (zsh's `-c` would otherwise drop the rest). The answer is
 `{session, existed: false}`; the stopped agent leaves the list
-(`stopped.updated`) once the new session registers. A failure to start
-releases the claim (`stopped.unclaim`).
+(`stopped.updated`) once the new session registers. The new session has
+the stopped agent's `nickname` (since 0.29.0; in the answer too), see
+"Nicknames". A failure to start releases the claim (`stopped.unclaim`).
 
 #### Relay (`relay.*`)
 
@@ -2459,6 +2463,7 @@ max 1 MiB.
 | `config.set` | `{config}` — a JSON Merge Patch (RFC 7396) of `Config` | `{config, notify: {last_error}}` (the effective config, with defaults applied) |
 | `notify.test` | `{channels?: ["ntfy" \| "webhook" \| "chat"]}` | `{}`; pushes a test right away to the enabled channels among `channels` (absent or empty: every enabled channel) and emits a `notification` event (reason `test`); `bad_request` for a channel name not in the list; `not_configured` (nothing sent, no event) when none of them is enabled; `unavailable` with the failure when a channel failed |
 | `presence.set` | `{foreground}` | `{}`; the app is (not) in the foreground (see "Push notifications") |
+| `session.set_nickname` | `{id, nickname}` | `{}` — sets the session's nickname (`Session.nickname`; an empty one removes it; since 0.29.0, see "Nicknames"); `bad_request` for a line break, a control character or more than 40 characters, `not_found` for an unknown session; refused with `agent_refused` to a coding agent's process tree |
 | `task.list` | – | `{tasks[]}` — every task, in the order they were created (see "Tasks") |
 | `task.setup` | `{id, hash, run?}` | `{}`; runs (`run`) or skips the `scripts.setup` a preparing task waits on (`Task.setup_pending`, named by its `hash`; see "Creating a task"); refused with `agent_refused` to a coding agent's process tree |
 | `schedule.list` | – | `{schedules[]}` — every schedule as `ScheduleEntry`, in the order they were created (see "Schedules"; `schedules`) |
@@ -2562,14 +2567,58 @@ host it comes from: `notify.host_label`, or the host name when it is empty
 (`Session.task_id`) puts the task first, its number or, for a named
 task, its name: `<label> · #N <title>` (e.g. `開発機 · #493 claude ·
 app-493`), `<label> · <name> <title>`; a digest of several
-notifications does not. The in-app `notification` event keeps the plain
-title.
+notifications does not. A session with a nickname (`Session.nickname`,
+since 0.29.0) is named by it alone, in place of its task and title:
+`<label> · <nickname>` (e.g. `開発機 · ビルド係`), and a digest lists it
+by its nickname too. The in-app `notification` event keeps the plain
+title; the app names the session by the nickname of its `session_id`
+itself when it shows one.
 
 A notification about one session carries its `session_id`. On ntfy its
 sequence ID (`X-Sequence-ID`) is the session id — or, for an id outside
 ntfy's rule (1–64 of `[A-Za-z0-9_-]`; stagent's never are), the first 32
 hex digits of its SHA-256: a newer notification of the session replaces
 the older one. A digest and `notify.test` have no sequence ID.
+
+#### Nicknames (`session.set_nickname`)
+
+(Since 0.29.0, #2003, every OS.) A nickname (呼び名) is the name the user
+gives a session — an agent or a kept shell — on any app: the daemon keeps
+it and every app connected to the host shows the same one
+(`Session.nickname`) in place of the session's title, the agent's own
+name for the conversation and any name the app makes up. Only the user
+names a session: `session.set_nickname` is refused with `agent_refused`
+to a coding agent's process tree (ADR 0004).
+
+`session.set_nickname {id, nickname}` → `{}`, forwarded to the daemon.
+`nickname` is trimmed of white space first; an empty one removes the
+nickname. One with a line break (`\n`, `\r`, U+2028, U+2029) or another
+control character, or longer than 40 characters (Unicode code points)
+once trimmed, is `bad_request`, as is an empty `id`; a session the
+daemon does not list (one that ended and left the list included) is
+`not_found`. A change goes out to every watcher as `session.updated`;
+setting the nickname a session already has changes nothing.
+
+The nickname is in `Session` wherever it appears: `watch`'s `sessions`,
+`session.updated`, `sessions.list`, and `session.info`, which the daemon
+tells the session's holder (a holder before 0.29.0 answers without it).
+The daemon keeps the nicknames of live sessions in `state/nicknames.json`
+(`{nicknames: {<session id>: <nickname>}}`, mode 0600, written at each
+change), so a session keeps its nickname across the daemon's restarts,
+a stagent update included: its holder registers again and the session
+comes back with it. When the daemon starts it keeps only the entries
+whose holder still answers. A session that ends keeps its nickname while
+it stays listed; it is not kept past a restart. A session that was taken
+for lost and registers again keeps it.
+
+A stopped agent keeps its session's nickname (`StoppedAgent.nickname`),
+and the session `stopped.resume` starts for it has the nickname from its
+registration on — the same conversation goes on. A relay target's session
+(`relay.start`) does not take the source's: it is another conversation.
+
+A stagent before 0.29.0 answers `session.set_nickname` `unknown_method`
+and sends no `nickname`; no capability announces it (see "Versions and
+compatibility").
 
 #### Tasks
 
@@ -3880,7 +3929,7 @@ not the URL), `stagent doctor`, the logs or `state/chat-messages.json`.
 (claude|codex|omp|pi|copilot|qwen|opencode|grok|antigravity|other), command[], cwd, pid,
 holder_pid, mode (passthrough|detached), attached, state (working|idle|
 waiting_input|needs_approval|exited), state_source (hook|terminal|activity|
-process), state_since?, title?, conversation_id?, transcript_path?, last_message?,
+process), state_since?, title?, nickname?, conversation_id?, transcript_path?, last_message?,
 question?, cols, rows, started_at, last_activity_at, last_local_input_at?,
 last_input_at?, focused?, presence_file?, exit_code?, task_id?, schedule_id?,
 run_id?, relay?`.
@@ -3897,6 +3946,10 @@ harness redrawing (the resize when an app opens the session again), and
 the idle's `state_since` comes back. A session the daemon learns of when
 its holder registers (a new one, or a running one after the daemon
 restarted) starts at that time. Omitted by older daemons.
+
+`nickname` (since 0.29.0) is the name the user gave the session (呼び名,
+see "Nicknames"); omitted when none. An app shows it in place of
+`title` and any other name for the session.
 
 `relay` (since 0.26.0) is the relay trace of the session's conversation,
 `{source?, target?}` of `RelayLink` (see "Relay"); omitted when none.
@@ -4170,7 +4223,7 @@ ends with the connection (start it in a kept shell); `no_terminal`
 without a terminal (cannot be shown).
 
 `StoppedAgent` (since 0.21.0): `id` (the old session's), `harness
-(claude|codex|omp|pi|copilot|qwen|opencode|grok|antigravity)`, `conversation_id`, `cwd`, `title?`,
+(claude|codex|omp|pi|copilot|qwen|opencode|grok|antigravity)`, `conversation_id`, `cwd`, `title?`, `nickname?` (since 0.29.0: its session's, see "Nicknames"),
 `task_id?`, `started_at` (the old session's), `found_at` (when the daemon
 found it stopped; unix ms, host clock), `reason (reboot|lost)`: `reboot` —
 the host restarted under it; `lost` — its holder went away otherwise (see

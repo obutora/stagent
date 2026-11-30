@@ -205,6 +205,11 @@ func (l *daemonLink) session(conn net.Conn) (registered bool, err error) {
 			if rpc.Decode(m, &p) == nil && p.ID == l.h.id {
 				l.h.question.set(p.Gen, p.On, p.Harness)
 			}
+		case wire.MethodHolderNickname:
+			var p wire.SessionNicknameParams
+			if rpc.Decode(m, &p) == nil && p.ID == l.h.id {
+				l.h.setNickname(p.Nickname)
+			}
 		}
 	})
 	defer c.Close()
