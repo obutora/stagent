@@ -128,7 +128,7 @@ type Holder struct {
 	sbWarned         bool
 	lastActivityWake int64 // pump goroutine only
 
-	// mu guards sess, atts, ended, handedOff, hungUp, focus,
+	// mu guards sess, cellW/cellH, atts, ended, handedOff, hungUp, focus,
 	// lastLocalTypeWake and the stream positions. It is held while output
 	// goes into the screen and the raw attachment queues, so a snapshot
 	// taken under it lines up exactly with the byte stream that follows.
@@ -151,6 +151,9 @@ type Holder struct {
 	// chunk to the scrollback just before fanning it out, so the scrollback
 	// holds every byte before pos.
 	pos int64
+	// cellW, cellH: a cell's size in pixels on the terminal whose size
+	// the session has (session.resize width_px/height_px), 0 while unknown.
+	cellW, cellH int
 }
 
 // Run runs a session until its program exits and returns the program's
@@ -649,21 +652,35 @@ func (h *Holder) addInputReply() bool {
 	return true
 }
 
+// maxWindowPx bounds a PTY's window size in pixels (struct winsize).
+const maxWindowPx = 1<<16 - 1
+
 // applySize resizes the PTY and screen and tells attached clients.
-func (h *Holder) applySize(cols, rows int) {
+// widthPx, heightPx are the pixels of cols × rows (0: unknown).
+func (h *Holder) applySize(cols, rows, widthPx, heightPx int) {
+	var cellW, cellH int
+	if cols > 0 && rows > 0 && widthPx > 0 && heightPx > 0 {
+		cellW, cellH = widthPx/cols, heightPx/rows
+	}
 	cols, rows = screen.ClampSize(cols, rows)
+	if cellW == 0 || cellH == 0 || cellW*cols > maxWindowPx || cellH*rows > maxWindowPx {
+		cellW, cellH = 0, 0
+	}
 	h.mu.Lock()
-	if h.ended || (cols == h.sess.Cols && rows == h.sess.Rows) {
+	if h.ended || (cols == h.sess.Cols && rows == h.sess.Rows && cellW == h.cellW && cellH == h.cellH) {
 		h.mu.Unlock()
 		return
 	}
 	h.det.Resized() // before the program sees the new size and redraws
-	if err := h.pty.Resize(cols, rows); err != nil {
+	h.sess.Cols, h.sess.Rows = cols, rows
+	h.cellW, h.cellH = cellW, cellH
+	widthPx, heightPx = h.pixelsLocked()
+	if err := h.pty.Resize(cols, rows, widthPx, heightPx); err != nil {
 		h.logf("stagent run: resize: %v", err)
 	}
 	h.scr.Resize(cols, rows)
-	h.sess.Cols, h.sess.Rows = cols, rows
-	rp := &wire.ResizeParams{ID: h.id, Cols: cols, Rows: rows}
+	h.scr.SetCellSize(cellW, cellH)
+	rp := &wire.ResizeParams{ID: h.id, Cols: cols, Rows: rows, WidthPx: widthPx, HeightPx: heightPx}
 	for a := range h.atts {
 		a.pushResize(rp)
 	}
@@ -673,11 +690,17 @@ func (h *Holder) applySize(cols, rows int) {
 	h.link.wake()
 }
 
+// pixelsLocked is the session's size in pixels, 0 × 0 while unknown (h.mu
+// held).
+func (h *Holder) pixelsLocked() (width, height int) {
+	return h.cellW * h.sess.Cols, h.cellH * h.sess.Rows
+}
+
 // followLocalSize applies the local terminal's new size (passthrough: the
 // local terminal owns the size, even after an app forced another one).
 func (h *Holder) followLocalSize(cols, rows int) {
 	if h.localOwnsSize() {
-		h.applySize(cols, rows)
+		h.applySize(cols, rows, 0, 0)
 	}
 }
 

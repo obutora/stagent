@@ -7,6 +7,8 @@ import (
 	"strings"
 	"time"
 	"unicode/utf16"
+
+	"github.com/obutora/stagent/internal/linediff"
 )
 
 // WSL stops a distribution's instance instanceIdleTimeout ms (15000 by
@@ -292,7 +294,7 @@ type iniDoc struct {
 
 func parseINI(b []byte) *iniDoc {
 	d := &iniDoc{eol: "\r\n"}
-	for _, raw := range splitLines(b) {
+	for _, raw := range linediff.SplitLines(b) {
 		d.lines = append(d.lines, iniLine{raw: raw})
 	}
 	if len(d.lines) > 0 && strings.HasSuffix(d.lines[0].raw, "\n") && !strings.HasSuffix(d.lines[0].raw, "\r\n") {

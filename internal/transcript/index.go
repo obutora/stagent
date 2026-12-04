@@ -73,6 +73,9 @@ type format struct {
 	titler func(x *Index) func(*entry) string
 	// parse reads one record as entries (see parseEntries).
 	parse func(line []byte, asked askedFunc) []Entry
+	// derivedCallIDs: the tool call ids parse gives are not written in the
+	// records (ReadDetail cannot skip the records without the id).
+	derivedCallIDs bool
 }
 
 var formats = map[string]format{

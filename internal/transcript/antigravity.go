@@ -53,6 +53,8 @@ var antigravityFormat = format{
 	scan:      scanAntigravity,
 	titler:    func(*Index) func(*entry) string { return titleOrPrompt },
 	parse:     perRecord(parseAntigravity),
+	// A call's id is its result's step index.
+	derivedCallIDs: true,
 }
 
 const (

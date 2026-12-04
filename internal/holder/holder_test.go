@@ -642,3 +642,77 @@ func TestPromptWatchReportsMenuShown(t *testing.T) {
 	c.call(t, wire.MethodSessionInput, wire.InputParams{ID: id, Submit: true}, nil)
 	waitExit(t, done)
 }
+
+// The holder answers a Kitty graphics query in the place of the attached
+// apps (which do not answer queries) while the size has pixels: never for
+// a size without them (an older app), once for two attached clients, and
+// not again for the query replayed to a client that resumes.
+func TestKittyQueryAnsweredOnceForTheApps(t *testing.T) {
+	l := isolate(t)
+	// "q<n>" makes the program ask with image id n; any other line is
+	// echoed with ESC shown as ~, the answers that came before it included.
+	id, done := startDetached(t, l, 80, 24, "sh", "-c", `stty -echo; printf ready
+while IFS= read -r l; do
+  case $l in
+  q*) printf '\033_Gi=%s,s=1,v=1,a=q,t=d,f=24;AAAA\033\\' "${l#q}" ;;
+  *) printf '<%s>' "$l" | tr '\033' '~' ;;
+  esac
+done`)
+	a, b := dialHolder(t, l, id), dialHolder(t, l, id)
+	call := func(c *testClient, method string, params, result any) {
+		t.Helper()
+		if err := c.call(t, method, params, result); err != nil {
+			t.Fatalf("%s: %v", method, err)
+		}
+	}
+	typed := func(text string) {
+		t.Helper()
+		call(a, wire.MethodSessionInput, wire.InputParams{ID: id, Text: text, Submit: true}, nil)
+	}
+	fromA, fromB := 0, 0
+	call(a, wire.MethodSessionAttach, wire.AttachParams{ID: id, Mode: wire.AttachRaw}, nil)
+	call(b, wire.MethodSessionAttach, wire.AttachParams{ID: id, Mode: wire.AttachRaw}, nil)
+	out := a.outputUntil(t, &fromA, "ready")
+	ask := func(n, line string) {
+		t.Helper()
+		typed("q" + n)
+		out = append(out, a.outputUntil(t, &fromA, "\x1b_Gi="+n+",")...)
+		typed(line)
+		out = append(out, a.outputUntil(t, &fromA, line+">")...)
+	}
+
+	ask("1", "one") // no pixels yet
+	call(a, wire.MethodSessionResize, wire.ResizeParams{ID: id, Cols: 80, Rows: 24, WidthPx: 800, HeightPx: 384, Force: true}, nil)
+	var rz wire.ResizeParams
+	json.Unmarshal(b.next(t, &fromB, wire.NotifyResize).Params, &rz)
+	if rz.WidthPx != 800 || rz.HeightPx != 384 {
+		t.Fatalf("resize notification %+v, want 800x384 px", rz)
+	}
+	ask("2", "two") // both clients attached
+
+	// B comes back after everything: the replay holds both queries.
+	call(b, wire.MethodSessionDetach, wire.SessionRef{ID: id}, nil)
+	b.mu.Lock()
+	fromB = len(b.notes)
+	b.mu.Unlock()
+	zero := int64(0)
+	var att wire.AttachResult
+	call(b, wire.MethodSessionAttach, wire.AttachParams{ID: id, Mode: wire.AttachRaw, Since: &zero}, &att)
+	if !att.Resumed || att.WidthPx != 800 || att.HeightPx != 384 {
+		t.Fatalf("attach result %+v, want resumed at 800x384 px", att)
+	}
+	if replay := b.outputUntil(t, &fromB, "two>"); !bytes.Contains(replay, []byte("\x1b_Gi=2,")) {
+		t.Fatalf("replay %q without the query", replay)
+	}
+	typed("end")
+	out = append(out, a.outputUntil(t, &fromA, "end>")...)
+
+	if bytes.Contains(out, []byte("~_Gi=1;")) {
+		t.Errorf("query answered for a size without pixels: %q", out)
+	}
+	if n := bytes.Count(out, []byte("~_Gi=2;OK~\\")); n != 1 {
+		t.Errorf("query answered %d times, want once: %q", n, out)
+	}
+	call(a, wire.MethodSessionInput, wire.InputParams{ID: id, Keys: []string{"ctrl-d"}}, nil)
+	waitExit(t, done)
+}

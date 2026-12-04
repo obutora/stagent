@@ -142,8 +142,9 @@ func wantRecords(t *testing.T, sink *fakeSink, want ...string) {
 // in one rectangle; the rest of the picture stays as the app has it.
 func TestOnlyTheTilesChangedSinceTheFrameSentAreSent(t *testing.T) {
 	s, st, sink, _, _ := newTilesServer(t)
-	// 4×2 cells, the right column and the bottom row cut short.
-	base := solid(250, 120, grey, 70)
+	// 4×2 cells, the right column and the bottom row cut short; of no
+	// pattern, so that the tiles below cost less than the full frame.
+	base := noise(solid(250, 120, grey, 70), 0, 0, 250, 120, 1)
 	st.picture(base)
 	wantRecords(t, sink, "full:1 250x120")
 	s.Ack(1)
@@ -229,27 +230,79 @@ func TestCellsChangedHereAndThereGoWhole(t *testing.T) {
 	wantRecords(t, sink, "full:3 2112x64")
 }
 
-// Tiles follow a full frame for less than FullEvery: the frame after
-// that goes whole, however little changed. A still screen sends nothing
-// meanwhile.
-func TestAFullFrameGoesEveryTenSeconds(t *testing.T) {
+// Tiles follow a full frame while the tiles sent since cost no more bytes
+// than it: once they cost more, the next frame goes whole (which puts
+// right anything the app's picture got wrong) and tiles follow it again.
+// Time alone does not end them: a small change a minute on goes as tiles.
+func TestTilesFollowAFullFrameUntilTheyCostMoreThanIt(t *testing.T) {
 	s, st, sink, _, clk := newTilesServer(t)
-	pic := solid(128, 128, grey, 70)
-	st.picture(pic) // at 100 ms
-	wantRecords(t, sink, "full:1 128x128")
-	s.Ack(1)
-	clk.advance(FullEvery - 2*FrameEvery)
-	pic = paint(pic, 0, 0, 1, 1, red)
-	st.picture(pic) // at FullEvery: 9.9 s after the full frame
-	wantRecords(t, sink, "tiles:2/1 128x128 [0,0 64x64]")
-	s.Ack(2)
-	pic = paint(pic, 0, 0, 1, 1, blue)
-	st.picture(pic) // 10 s after
-	wantRecords(t, sink, "full:3 128x128")
-	s.Ack(3)
-	pic = paint(pic, 0, 0, 1, 1, green)
+	pic := noise(solid(256, 256, grey, 70), 0, 0, 256, 256, 1)
 	st.picture(pic)
-	wantRecords(t, sink, "tiles:4/3 128x128 [0,0 64x64]")
+	h, full := takeRecord(t, sink)
+	if h.Kind != wire.HostScreenRecordFull {
+		t.Fatalf("first record %+v, want full", h)
+	}
+	s.Ack(h.Seq)
+	clk.advance(time.Minute)
+	sum, tiles := 0, 0
+	for i := 0; ; i++ {
+		if i > 100 {
+			t.Fatalf("%d tiles of %d bytes after a full frame of %d", tiles, sum, full)
+		}
+		pic = noise(pic, 64*(i%4), 64*(i/4%4), 64, 64, uint32(i+2))
+		st.picture(pic)
+		h, n := takeRecord(t, sink)
+		s.Ack(h.Seq)
+		if sum > full {
+			if h.Kind != wire.HostScreenRecordFull {
+				t.Fatalf("record %+v after %d tiles of %d bytes on a full frame of %d, want full", h, tiles, sum, full)
+			}
+			break
+		}
+		if h.Kind != wire.HostScreenRecordTiles {
+			t.Fatalf("record %+v after %d tiles of %d bytes on a full frame of %d, want tiles", h, tiles, sum, full)
+		}
+		sum += n
+		tiles++
+	}
+	if tiles < 2 {
+		t.Fatalf("%d tiles before a full frame, want several", tiles)
+	}
+	st.picture(paint(pic, 0, 0, 1, 1, red))
+	if h, _ := takeRecord(t, sink); h.Kind != wire.HostScreenRecordTiles {
+		t.Fatalf("record %+v after the full frame, want tiles", h)
+	}
+}
+
+// noise is r with the rectangle (x, y, w, h) in pixels of no pattern,
+// the same for the same seed.
+func noise(r *Raster, x, y, w, h int, seed uint32) *Raster {
+	n := &Raster{Pix: bytes.Clone(r.Pix), W: r.W, H: r.H, JPEG: r.JPEG}
+	v := seed*2654435761 | 1
+	for yy := y; yy < y+h; yy++ {
+		for xx := x; xx < x+w; xx++ {
+			i := (yy*r.W + xx) * 3
+			for c := range 3 {
+				v ^= v << 13
+				v ^= v >> 17
+				v ^= v << 5
+				n.Pix[i+c] = byte(v)
+			}
+		}
+	}
+	return n
+}
+
+// takeRecord reads the next record written, with its payload's length.
+func takeRecord(t *testing.T, sink *fakeSink) (wire.HostScreenRecordHeader, int) {
+	t.Helper()
+	sink.mu.Lock()
+	defer sink.mu.Unlock()
+	h, p, err := ReadRecord(&sink.buf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return h, len(p)
 }
 
 // The frame after any of these goes whole: the app's picture may not be

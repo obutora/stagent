@@ -45,6 +45,7 @@ const (
 	frameTarget   = "target"
 	frameMessages = "messages"
 	framePage     = "page"
+	frameDetail   = "detail"
 	frameError    = "error"
 )
 
@@ -95,6 +96,17 @@ type pageFrame struct {
 	Cursor   int64          `json:"cursor"`
 }
 
+// detailFrame answers a detail op (transcript.Detail).
+type detailFrame struct {
+	T         string `json:"t"`
+	CallID    string `json:"call_id"`
+	Found     bool   `json:"found"`
+	Input     string `json:"input,omitempty"`
+	Output    string `json:"output,omitempty"`
+	Patch     string `json:"patch,omitempty"`
+	Truncated bool   `json:"truncated"`
+}
+
 type errorFrame struct {
 	T       string `json:"t"`
 	Message string `json:"message"`
@@ -105,6 +117,7 @@ type request struct {
 	Op     string  `json:"op"`
 	Key    *string `json:"key"`
 	Before int64   `json:"before"`
+	CallID string  `json:"call_id"`
 }
 
 const followUsage = `usage: stagent follow [--session ID]
@@ -641,6 +654,8 @@ func (f *follower) handle(line []byte) error {
 		return f.selectAgent(r.Key)
 	case "older":
 		return f.older(r.Before)
+	case "detail":
+		return f.detail(r.CallID)
 	}
 	return f.sendError(fmt.Sprintf("unknown op %q", r.Op))
 }
@@ -673,6 +688,19 @@ func (f *follower) older(before int64) error {
 		}
 		reply.Messages, reply.Cursor = nonNil(page.Messages), page.Cursor
 		f.cur.cursor = min(f.cur.cursor, page.Cursor)
+	}
+	return f.out.Encode(reply)
+}
+
+// detail answers with the tool call callID of the followed transcript, its
+// input, output and patch, read from the transcript now; not found when no
+// transcript is followed, it cannot be read or holds no such call.
+func (f *follower) detail(callID string) error {
+	reply := detailFrame{T: frameDetail, CallID: callID}
+	if f.cur.path != "" {
+		if d, err := transcript.ReadDetail(f.cur.path, f.cur.harness, callID); err == nil {
+			reply.Found, reply.Input, reply.Output, reply.Patch, reply.Truncated = d.Found, d.Input, d.Output, d.Patch, d.Truncated
+		}
 	}
 	return f.out.Encode(reply)
 }

@@ -2,13 +2,16 @@ package attachcli
 
 import (
 	"strings"
+	"sync/atomic"
 	"testing"
 )
 
-// feedAll runs reads through a fresh filter and returns its output and
-// whether bytes are still held back.
+// feedAll runs reads through a fresh filter, of a session whose holder
+// answers image queries, and returns its output and whether bytes are
+// still held back.
 func feedAll(reads ...string) (string, bool) {
-	var f replyFilter
+	f := replyFilter{images: new(atomic.Bool)}
+	f.images.Store(true)
 	var out []byte
 	for _, r := range reads {
 		out = f.filter(out, []byte(r))
@@ -30,6 +33,21 @@ var replies = []struct{ name, seq string }{
 	{"OSC 12", "\x1b]12;rgb:aaaa/bbbb/cccc\x07"},
 	{"OSC 4", "\x1b]4;1;rgb:cdcd/0000/0000\x1b\\"},
 	{"XTVERSION", "\x1bP>|XTerm(388)\x1b\\"},
+	{"text area pixels", "\x1b[4;768;1280t"},
+	{"cell pixels", "\x1b[6;20;10t"},
+	{"Kitty graphics OK", "\x1b_Gi=31;OK\x1b\\"},
+	{"Kitty graphics error", "\x1b_Gi=32;EINVAL:bad file\x1b\\"},
+}
+
+// While the session's size has no pixels the holder does not answer image
+// queries: the local terminal's answers reach the program.
+func TestFilterPassesImageRepliesWithoutPixels(t *testing.T) {
+	for _, seq := range []string{"\x1b[4;768;1280t", "\x1b[6;20;10t", "\x1b_Gi=31;OK\x1b\\"} {
+		var f replyFilter
+		if out := string(f.filter(nil, []byte(seq))); out != seq || f.holding() {
+			t.Errorf("%q: out %q held %v, want it passed", seq, out, f.holding())
+		}
+	}
 }
 
 func TestFilterDropsRepliesAtEverySplit(t *testing.T) {

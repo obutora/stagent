@@ -54,21 +54,33 @@ type Image struct {
 const imageRow = "[image]"
 
 // message shapes e for the chat view: tool outputs are not shown, an image
-// shows as imageRow after the text, the text is clipped to maxText.
+// shows as imageRow after the text, the text is clipped to maxText. A tool
+// call carries its id and the counts of the files it changes, never its
+// input or output (`stagent follow`'s detail op reads those).
 func (e Entry) message() (wire.Message, bool) {
 	if e.Role == RoleToolOutput {
 		return wire.Message{}, false
 	}
+	m := wire.Message{Role: e.Role, ToolName: e.ToolName, Time: e.Time, Ask: e.Ask}
 	text := e.Text
-	if e.Role != RoleTool {
-		for range e.Images {
-			if text != "" {
-				text += "\n\n"
-			}
-			text += imageRow
-		}
+	if e.Role == RoleTool {
+		m.CallID, m.Changes = e.CallID, counts(fileChanges(e, false))
+	} else {
+		text = withImageRows(text, len(e.Images))
 	}
-	return wire.Message{Role: e.Role, ToolName: e.ToolName, Text: clip(text, maxText), Time: e.Time, Ask: e.Ask}, true
+	m.Text = clip(text, maxText)
+	return m, true
+}
+
+// withImageRows is text followed by imageRow for each of n images.
+func withImageRows(text string, n int) string {
+	for range n {
+		if text != "" {
+			text += "\n\n"
+		}
+		text += imageRow
+	}
+	return text
 }
 
 // messages shapes entries for the chat view (see Entry.message).
@@ -189,8 +201,11 @@ var pathKeys = []string{
 	"target_file", "File", "file", "absolute_path",
 }
 
-// patchPath matches the lines of an apply_patch patch that name a file.
-var patchPath = regexp.MustCompile(`(?m)^\*\*\* (?:Add File|Update File|Delete File|Move to): (.+?)\s*$`)
+// patchPath matches the lines of an apply_patch patch that name a file: the
+// header (patchAdd, patchUpdate, patchDelete, patchMove) and the path.
+var patchPath = regexp.MustCompile(`(?m)^\*\*\* (` +
+	strings.Join([]string{patchAdd, patchUpdate, patchDelete, patchMove}, "|") +
+	`): (.+?)\s*$`)
 
 // touchedPaths are the paths a tool call changes, as its input names them:
 // those of an apply_patch patch (free-form, or a string inside the JSON
@@ -206,7 +221,7 @@ func touchedPaths(name, input string) []string {
 	if strings.Contains(input, "*** ") {
 		for _, s := range patchTexts(input) {
 			for _, m := range patchPath.FindAllStringSubmatch(s, -1) {
-				add(m[1])
+				add(m[2])
 			}
 		}
 	}
@@ -218,20 +233,31 @@ func touchedPaths(name, input string) []string {
 
 // inputPath is the path a JSON tool input names (pathKeys), "" if none.
 func inputPath(input string) string {
-	raw := json.RawMessage(strings.TrimSpace(input))
-	if s, ok := jsonString(raw); ok {
-		raw = json.RawMessage(s)
-	}
-	var args map[string]json.RawMessage
-	if json.Unmarshal(raw, &args) != nil {
-		return ""
-	}
+	return argsPath(inputArgs(input))
+}
+
+// argsPath is the path tool arguments name (pathKeys), "" if none.
+func argsPath(args map[string]json.RawMessage) string {
 	for _, k := range pathKeys {
 		if s, ok := jsonString(args[k]); ok && strings.TrimSpace(s) != "" {
 			return s
 		}
 	}
 	return ""
+}
+
+// inputArgs are the arguments of a JSON tool input (an object, or a JSON
+// string holding one); nil when it is not one.
+func inputArgs(input string) map[string]json.RawMessage {
+	raw := json.RawMessage(strings.TrimSpace(input))
+	if s, ok := jsonString(raw); ok {
+		raw = json.RawMessage(s)
+	}
+	var args map[string]json.RawMessage
+	if json.Unmarshal(raw, &args) != nil {
+		return nil
+	}
+	return args
 }
 
 // patchTexts are the texts of input a patch may be in: its string values

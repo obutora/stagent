@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"slices"
 	"syscall"
+
+	"github.com/obutora/stagent/internal/linediff"
 )
 
 // Change is one entry of `integrate` output (and of the removals unhook
@@ -152,7 +154,7 @@ func (e *env) addChange(t *target) (*Change, error) {
 	if cur != nil && bytes.Equal(res.after, cur) {
 		return nil, nil
 	}
-	c := &Change{ID: t.id, Target: t.path, Action: "modify", Summary: res.summary, Diff: unifiedDiff(t.path, cur, res.after)}
+	c := &Change{ID: t.id, Target: t.path, Action: "modify", Summary: res.summary, Diff: linediff.Unified(t.path, cur, res.after)}
 	if cur == nil {
 		c.Action = "create"
 	}
@@ -275,7 +277,7 @@ func (e *env) removeChange(t *target) (*Change, error) {
 	if after != nil && bytes.Equal(after, cur) {
 		return nil, nil
 	}
-	c := &Change{ID: t.id, Target: t.path, Action: "modify", Summary: summary, Diff: unifiedDiff(t.path, cur, after)}
+	c := &Change{ID: t.id, Target: t.path, Action: "modify", Summary: summary, Diff: linediff.Unified(t.path, cur, after)}
 	if after == nil {
 		c.Action = "delete"
 	}

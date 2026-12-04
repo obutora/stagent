@@ -38,8 +38,9 @@ import (
 //     option, a command's wait interrupted with Esc, one more left with
 //     Esc.
 
+// question is a question row: a tool row whose call id is its question's.
 func question(tool, id, text string, items ...wire.QuestionItem) wire.Message {
-	return wire.Message{Role: RoleTool, ToolName: tool, Text: text,
+	return wire.Message{Role: RoleTool, ToolName: tool, Text: text, CallID: id,
 		Ask: &wire.Ask{ID: id, Kind: wire.AskQuestion, Questions: items}}
 }
 
@@ -219,6 +220,9 @@ func TestParseAskFixtures(t *testing.T) {
 					t.Errorf("message without time: %+v", m)
 				}
 				m.Time = 0
+				if m.Ask == nil {
+					m.CallID = "" // the other tool rows' ids: TestCallIDsAndChanges
+				}
 				got[i] = m
 			}
 			if !reflect.DeepEqual(got, c.want) {

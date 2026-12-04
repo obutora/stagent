@@ -1,4 +1,6 @@
-package install
+// Package linediff compares texts line by line (Myers) and renders the
+// difference as a unified diff.
+package linediff
 
 import (
 	"fmt"
@@ -13,16 +15,13 @@ const diffContext = 3
 // memory at O(maxDiffD²) for pathological inputs (e.g. a reformatted file).
 const maxDiffD = 1500
 
-// unifiedDiff renders a unified diff from old to new for path. A nil old
+// Unified renders a unified diff from old to new for path. A nil old
 // means the file is created, a nil new that it is deleted. Equal inputs give
 // "".
-func unifiedDiff(path string, old, new []byte) string {
+func Unified(path string, old, new []byte) string {
 	if old != nil && new != nil && string(old) == string(new) {
 		return ""
 	}
-	a, b := splitLines(old), splitLines(new)
-	edits := diffLines(a, b)
-	var sb strings.Builder
 	from, to := path, path
 	if old == nil {
 		from = "/dev/null"
@@ -30,16 +29,42 @@ func unifiedDiff(path string, old, new []byte) string {
 	if new == nil {
 		to = "/dev/null"
 	}
-	fmt.Fprintf(&sb, "--- %s\n+++ %s\n", from, to)
-	for _, h := range hunks(edits) {
+	return fmt.Sprintf("--- %s\n+++ %s\n", from, to) + Hunks(old, new)
+}
+
+// Hunks renders the hunks of a unified diff from old to new, without the
+// file header; "" when they are equal.
+func Hunks(old, new []byte) string {
+	a, b := SplitLines(old), SplitLines(new)
+	var sb strings.Builder
+	for _, h := range hunks(diffLines(a, b)) {
 		writeHunk(&sb, h, a, b)
 	}
 	return sb.String()
 }
 
-// splitLines splits after each '\n', keeping the terminator so that a final
+// Count reports how many lines going from old to new adds and removes.
+func Count(old, new []byte) (added, removed int) {
+	for _, e := range diffLines(SplitLines(old), SplitLines(new)) {
+		switch e.kind {
+		case '+':
+			added++
+		case '-':
+			removed++
+		}
+	}
+	return added, removed
+}
+
+// HunkHeader is the "@@ … @@" line of a hunk that starts at the 0-based
+// lines aStart / bStart and spans aLen / bLen lines, without the newline.
+func HunkHeader(aStart, aLen, bStart, bLen int) string {
+	return fmt.Sprintf("@@ -%s +%s @@", hunkRange(aStart, aLen), hunkRange(bStart, bLen))
+}
+
+// SplitLines splits after each '\n', keeping the terminator so that a final
 // line without newline differs from the same line with one.
-func splitLines(b []byte) []string {
+func SplitLines(b []byte) []string {
 	if len(b) == 0 {
 		return nil
 	}
@@ -260,7 +285,8 @@ func writeHunk(sb *strings.Builder, h []edit, a, b []string) {
 	if bStart < 0 {
 		bStart = 0
 	}
-	fmt.Fprintf(sb, "@@ -%s +%s @@\n", hunkRange(aStart, aLen), hunkRange(bStart, bLen))
+	sb.WriteString(HunkHeader(aStart, aLen, bStart, bLen))
+	sb.WriteByte('\n')
 	for _, e := range h {
 		var line string
 		var last bool

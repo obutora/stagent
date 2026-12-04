@@ -9,6 +9,7 @@ package screen
 
 import (
 	"bytes"
+	"fmt"
 	"io"
 	"sync"
 	"sync/atomic"
@@ -59,6 +60,12 @@ type Screen struct {
 	cursorHidden bool
 
 	respond atomic.Pointer[func([]byte)] // see SetResponder
+
+	// cellW, cellH: a cell's size in pixels on the size owner's terminal
+	// (SetCellSize), 0 while unknown. Known, the screen answers the pixel
+	// size reports and Kitty graphics queries.
+	cellW, cellH int
+	kitty        kittyQueries
 
 	// Damage tracking: ver increases with every Write that changed cells;
 	// rowVer[y] is the ver that last changed row y. A client that has seen
@@ -125,6 +132,19 @@ func New(cols, rows int, respond func([]byte)) *Screen {
 		EnableMode:       func(m ansi.Mode) { s.setMode(m, true) },
 		DisableMode:      func(m ansi.Mode) { s.setMode(m, false) },
 	})
+	// Answered while the size has pixels; the emulator knows neither. Like
+	// its own replies, theirs go into its reply pipe while it parses, so
+	// the answers keep the order of the queries.
+	e.RegisterApcHandler(func(data []byte) bool {
+		if len(data) == 0 || data[0] != 'G' {
+			return false
+		}
+		if reply := s.kitty.handle(data[1:]); reply != nil && s.cellW > 0 {
+			s.reply(reply)
+		}
+		return true
+	})
+	e.RegisterCsiHandler('t', s.windowOp)
 	// RIS clears both screens and drops their touched lists; the default
 	// handler still runs (false = not handled) and resets the modes vt
 	// knows through DisableMode, but not the mouse encodings it does not
@@ -149,6 +169,42 @@ func (s *Screen) SetResponder(respond func([]byte)) {
 		return
 	}
 	s.respond.Store(&respond)
+}
+
+// SetCellSize sets a cell's size in pixels on the terminal that owns the
+// size, of one that shows Kitty graphics; 0 (either) when unknown.
+func (s *Screen) SetCellSize(width, height int) {
+	if width <= 0 || height <= 0 {
+		width, height = 0, 0
+	}
+	s.mu.Lock()
+	s.cellW, s.cellH = width, height
+	s.mu.Unlock()
+}
+
+// windowOp answers the XTWINOPS pixel size reports while the cell size is
+// known: CSI 14 t (the text area) and CSI 16 t (a cell). s.mu held.
+func (s *Screen) windowOp(params ansi.Params) bool {
+	op, _, _ := params.Param(0, 0)
+	switch op {
+	case 14:
+		if s.cellW > 0 {
+			s.reply(fmt.Appendf(nil, "\x1b[4;%d;%dt", s.cellH*s.rows, s.cellW*s.cols))
+		}
+	case 16:
+		if s.cellW > 0 {
+			s.reply(fmt.Appendf(nil, "\x1b[6;%d;%dt", s.cellH, s.cellW))
+		}
+	default:
+		return false
+	}
+	return true
+}
+
+// reply writes b to the emulator's reply pipe, behind its own replies so
+// far (s.mu held, inside emu.Write).
+func (s *Screen) reply(b []byte) {
+	s.emu.InputPipe().Write(b)
 }
 
 // drain consumes the emulator's reply pipe. The emulator writes replies

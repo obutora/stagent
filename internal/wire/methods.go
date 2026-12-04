@@ -181,9 +181,13 @@ type AttachParams struct {
 }
 
 type AttachResult struct {
-	Cols int    `json:"cols"`
-	Rows int    `json:"rows"`
-	Mode string `json:"mode"`
+	Cols int `json:"cols"`
+	Rows int `json:"rows"`
+	// WidthPx, HeightPx: the session's size in pixels (ResizeParams),
+	// omitted while unknown.
+	WidthPx  int    `json:"width_px,omitempty"`
+	HeightPx int    `json:"height_px,omitempty"`
+	Mode     string `json:"mode"`
 	// Offset is the stream position right after the first output item,
 	// where live output continues.
 	Offset int64 `json:"offset"`
@@ -208,6 +212,13 @@ type ResizeParams struct {
 	ID   string `json:"id"`
 	Cols int    `json:"cols"`
 	Rows int    `json:"rows"`
+	// WidthPx, HeightPx are the text area in pixels (cols × the cell's
+	// width, rows × its height), given by a client whose terminal shows
+	// Kitty graphics; 0 = unknown. While the size has them, the holder
+	// answers Kitty graphics queries and CSI 14 t / 16 t in the app's place
+	// and the PTY's window size carries them.
+	WidthPx  int `json:"width_px,omitempty"`
+	HeightPx int `json:"height_px,omitempty"`
 	// Force lets the app take the size of a passthrough session.
 	Force bool `json:"force,omitempty"`
 }

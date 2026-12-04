@@ -8,6 +8,8 @@ import (
 	"strings"
 	"time"
 	"unicode/utf16"
+
+	"github.com/obutora/stagent/internal/linediff"
 )
 
 // Opt-in login service keeping the daemon running (needed for push
@@ -284,7 +286,7 @@ func (e *env) serviceAddChanges() ([]*Change, error) {
 		}
 		c := &Change{ID: "service", Target: "schtasks:" + schtasksDaemon, Action: "create",
 			Summary: "register a logon task that runs `stagent daemon` as the current user, and start it",
-			Diff:    unifiedDiff("schtasks:"+schtasksDaemon, nil, []byte(xml))}
+			Diff:    linediff.Unified("schtasks:"+schtasksDaemon, nil, []byte(xml))}
 		c.apply = func() error {
 			tmp := filepath.Join(e.l.LogDir, "daemon-task.xml")
 			if err := os.MkdirAll(e.l.LogDir, 0o700); err != nil {

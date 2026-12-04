@@ -518,17 +518,19 @@ type flow struct {
 	op   operation
 	link linkRate
 	// What the app's picture is built on (tiles.go): base is the frame
-	// sent last, baseSeq its seq; full asks the next frame whole; lastFull
-	// is when one went last, baseJPEG the lowest quality the app's picture
-	// got since (a better one goes whole). enc and payload are the
-	// sender's, reused.
-	base     *Frame
-	baseSeq  int64
-	baseJPEG int
-	lastFull time.Time
-	full     bool
-	enc      encoder
-	payload  bytes.Buffer
+	// sent last, baseSeq its seq; full asks the next frame whole;
+	// fullBytes is the payload of the full frame sent last and tileBytes
+	// that of the tiles sent since; baseJPEG the lowest quality the app's
+	// picture got since (a better one goes whole). enc and payload are
+	// the sender's, reused.
+	base      *Frame
+	baseSeq   int64
+	baseJPEG  int
+	fullBytes int
+	tileBytes int
+	full      bool
+	enc       encoder
+	payload   bytes.Buffer
 }
 
 // unlock releases f.mu and starts the sender of the frame flushLocked let
@@ -658,7 +660,7 @@ func (f *flow) send(fr *Frame) {
 	w := f.s.channel()
 	var base *Raster
 	var baseSeq int64
-	if w != nil && f.s.tiles.Load() && fr.Raster != nil && f.tileableLocked(*fr, f.s.now()) {
+	if w != nil && f.s.tiles.Load() && fr.Raster != nil && f.tileableLocked(*fr) {
 		base, baseSeq = f.base.Raster, f.baseSeq
 	}
 	// A full frame asked for is this one (tileableLocked said no); one
@@ -727,11 +729,12 @@ func (f *flow) send(fr *Frame) {
 		// It may overtake the records before it, or they it.
 		f.full = true
 	case h.Kind == wire.HostScreenRecordFull:
-		f.lastFull = now
+		f.fullBytes, f.tileBytes = len(payload), 0
 		if fr.Raster != nil {
 			f.baseJPEG = fr.Raster.JPEG
 		}
 	default:
+		f.tileBytes += len(payload)
 		f.baseJPEG = min(f.baseJPEG, fr.Raster.JPEG)
 	}
 	f.inFlight = append(f.inFlight, h.Seq)
@@ -778,15 +781,18 @@ func (f *flow) encode(h *wire.HostScreenRecordHeader, fr *Frame, base *Raster, b
 
 // tileableLocked tells whether fr may go as tiles on the frame sent last:
 // that frame is the picture the app has (nothing asked for a full one), of
-// the same size and turn, at no lower a quality than fr's anywhere, and a
-// full frame went less than FullEvery ago.
-func (f *flow) tileableLocked(fr Frame, now time.Time) bool {
+// the same size and turn, at no lower a quality than fr's anywhere, and the
+// tiles sent since the last full frame cost no more bytes than it did. The
+// bound is in bytes, not time: the full frame that puts right what the
+// app's picture got wrong costs at most as much as the tiles before it, and
+// small changes far apart (a clock each minute) stay tiles.
+func (f *flow) tileableLocked(fr Frame) bool {
 	b := f.base
 	return !f.full && b != nil && b.Raster != nil &&
 		b.Width == fr.Width && b.Height == fr.Height &&
 		b.Raster.W == fr.Raster.W && b.Raster.H == fr.Raster.H &&
 		fr.Raster.JPEG <= f.baseJPEG &&
-		now.Sub(f.lastFull) < FullEvery
+		f.tileBytes <= f.fullBytes
 }
 
 // forgetInFlightLocked stops waiting for the frames sent so far (a lost

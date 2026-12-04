@@ -2256,7 +2256,10 @@ picture's size or turn changed (the emulator turned; a quality of half
 the resolution, see "Quality while operating"); when the frame's JPEG
 quality is above the lowest any tile got since the last full frame (so
 the normal frame once the screen rests after an input is a full one at
-the normal quality); 10 s or more after the last full frame; and when the tiles
+the normal quality); once the tiles sent since the last full frame took
+more payload bytes than it did (so putting right anything the app's
+picture got wrong costs at most as much as the tiles before it, and small
+changes far apart, a clock each minute, stay tiles); and when the tiles
 would cost about as much as the whole picture: more than 90% of the
 cells changed, or more than 16 rectangles. Browsers and iOS simulators
 send JPEGs only (no tiles: comparing would mean decoding every JPEG on
@@ -2276,10 +2279,10 @@ not decode. An older stagent answers `host_screen.keyframe`
 | method | params | result |
 |---|---|---|
 | `session.info` | `{id}` | `Session` |
-| `session.attach` | `{id, mode: "raw"\|"screen", fps?, since?}` | `{cols, rows, mode, offset, resumed}` then `output` / `resize` / `closed` notifications |
+| `session.attach` | `{id, mode: "raw"\|"screen", fps?, since?}` | `{cols, rows, width_px?, height_px?, mode, offset, resumed}` then `output` / `resize` / `closed` notifications |
 | `session.detach` | `{id}` | `{}` |
 | `session.input` | `{id, text?, paste?, keys?[], submit?, local?}` | `{}`; `menu_open` for a chat message (`paste` and `submit`) while a menu is on the screen, or one shown before the message's turn to be written |
-| `session.resize` | `{id, cols, rows, force?}` | `{}`; `not_size_owner` for a passthrough session without `force` |
+| `session.resize` | `{id, cols, rows, width_px?, height_px?, force?}` | `{}`; `not_size_owner` for a passthrough session without `force`; `bad_request` for a size under 1 or negative pixels |
 | `session.scrollback` | `{id, before?, max_bytes?}` | `{data, start, end, first}` |
 | `session.signal` | `{id, signal: "interrupt"\|"terminate"\|"kill"\|"hangup"}` | `{}` |
 
@@ -2296,9 +2299,9 @@ Attach modes:
   streamed in this mode; use `session.scrollback`.
 
 On `reset: true` the client clears screen and scrollback before writing
-`data`. `resize {id, cols, rows}` arrives when the session size changes;
-the client resizes its terminal to exactly that size. `closed {id,
-exit_code}` ends the stream.
+`data`. `resize {id, cols, rows, width_px?, height_px?}` arrives when the
+session size changes; the client resizes its terminal to exactly that
+size. `closed {id, exit_code}` ends the stream.
 
 A raw snapshot leaves the client's terminal in the state the program's next
 bytes expect: cursor position and visibility, pen, scroll region, autowrap,
@@ -2334,6 +2337,33 @@ program sends are answered by the holder's emulator whenever the session
 has no local terminal (detached, or passthrough after a handoff); in a
 passthrough session the local terminal answers them. Attached clients must
 not answer queries themselves: their replies would arrive as typed input.
+
+Sizes in pixels and images. A client whose terminal shows Kitty graphics
+sends its text area in pixels with `session.resize`: `width_px` = `cols` ×
+the cell's width, `height_px` = `rows` × its height (the phone app sends
+device pixels). Terminals report pixels whether they show Kitty graphics
+or not, so `stagent attach` does not send them. The holder keeps the cell
+size (`width_px / cols`, `height_px / rows`; dropped when either is 0,
+absent, or the window would not fit in 65535 pixels) and puts the pixels
+of the size in effect into the PTY's window size (Linux and macOS; a
+Windows pseudo console has none), so a program reads them with
+`TIOCGWINSZ` as under a local terminal. The attach result and `resize`
+report them (omitted while unknown), and a size sent without them (an
+older app, the desktop app, `stagent attach`) drops them. While the size
+has pixels and the holder answers queries (above), it also answers, in the
+app's place: `CSI 14 t` (`CSI 4 ; height ; width t`), `CSI 16 t` (`CSI 6
+; cell height ; cell width t`) and Kitty graphics queries (APC `G` with
+`a=q`, chunked or not) with what the app answers — `OK` for direct data
+(`t=d`) that would make an image (PNG, RGB, RGBA; zlib or not; up to 10000
+× 10000 px and 64 MiB; a PNG checked whole), `EINVAL:…` otherwise (files
+and shared memory, `t=f/t/s`, included), following `q=1` / `q=2` and
+without an answer to a command without `i=` or `I=`. Other graphics
+commands are not answered (the app draws them; a kept shell gets no
+answer to `a=t`/`a=T`/`a=p`). Each query is answered once, when the
+program writes it: not again when the bytes are replayed (`since`,
+`session.scrollback`), however many clients are attached. Without pixels
+the holder answers none of them, as before (holders before this answer
+none either and ignore the pixels).
 
 `session.signal`: `interrupt` writes Ctrl-C to the terminal, `terminate`
 sends SIGTERM, `kill` SIGKILL, and `hangup` (`persist`) SIGHUP — what
@@ -4230,7 +4260,10 @@ the host restarted under it; `lost` — its holder went away otherwise (see
 "Stopped agents").
 
 `Message`: `role (user|assistant|tool|system), text, tool_name?, time?,
-ask?`. `ask` (since 0.20.0, #1550) marks the two rows of an agent's
+ask?, call_id?, changes?`. `call_id` and `changes` (since 0.30.0, #2034)
+are a `tool` row's tool call id and the files the call changes
+(`[{path, added, removed}]`), see "Tool detail" under "`stagent follow`".
+`ask` (since 0.20.0, #1550) marks the two rows of an agent's
 question to the user — Claude Code's `AskUserQuestion`, omp's `ask`,
 Codex's `request_user_input`: `{id, kind (question|answer), questions?:
 [QuestionItem], declined?}`, `id` the tool call's id both rows share. The
@@ -4321,7 +4354,7 @@ lowercase hex chars) follows the agent running inside stagent session ID
 instead of the tab's: the process tree searched is the session's program
 (its `pid` from the holder's `session.info`) rather than the tab found
 below. Agent recognition, multiplexers inside that tree, transcripts,
-`select` / `older` and all frames are the same. The holder is asked on
+`select` / `older` / `detail` and all frames are the same. The holder is asked on
 every scan (1 s, bounded by 1 s). When it gives no program to search the
 `target` is `{mux: "none", reason: "no_terminal", diag, agents: [],
 selected: null}` with `diag` `stagent session <ID>: holder not reachable:
@@ -4345,6 +4378,7 @@ JSON-RPC envelopes. Times are unix milliseconds.
 | `target` | `{t, mux, mux_detail?, reason?, diag?, agents[], selected}` |
 | `messages` | `{t, key, path, harness, reset, messages[], cursor}` |
 | `page` | `{t, key, messages[], cursor}` — reply to `older` |
+| `detail` | `{t, call_id, found, input?, output?, patch?, truncated}` — reply to `detail` (since 0.30.0, see "Tool detail") |
 | `error` | `{t, message}` — non-fatal (bad request, failing multiplexer query, unreadable transcript) |
 
 `target` is sent after `hello` and then whenever any of its members
@@ -4385,7 +4419,9 @@ pane) and carries the newest 60 messages, oldest first. No `messages` frame
 is sent while the selected agent has no transcript. `reset: false` appends
 records written since. `cursor` is the byte offset to pass to `older` (0 =
 the beginning was reached); appended frames repeat the oldest cursor handed
-out so far. `Message` is the object of the Agent Mode protocol.
+out so far. `Message` is the object of the Agent Mode protocol; its `tool`
+rows carry `call_id` and `changes` (see "Tool detail"), never the call's
+input or output.
 
 ### App → server
 
@@ -4393,6 +4429,108 @@ out so far. `Message` is the object of the Agent Mode protocol.
 |---|---|---|
 | `select` | `{op, key}` | follow this agent until its process exits, even when the tab stops showing it; `key` `null` or `""` returns to the automatic choice |
 | `older` | `{op, before}` | `page` with the 60 messages before byte offset `before` (the last `cursor`) |
+| `detail` | `{op, call_id}` | one `detail` frame with the tool call `call_id` of the followed transcript (since 0.30.0, see "Tool detail") |
+
+### Tool detail (`call_id`, `changes`, `detail`)
+
+(Since 0.30.0, #2034, every OS.) A `tool` row is one line in the chat view;
+what the call was given and what came of it are fetched one call at a time,
+when the user opens the row, so following costs no more bytes than before.
+`follow_protocol` stays 1: the fields and the op are additions.
+
+**Detecting it.** A `tool` row with `call_id` can be opened with `detail`.
+An older stagent sends no `call_id` (and would answer `detail` with `error`
+`unknown op "detail"`), so an app shows its rows as one line, as before, and
+never sends `detail` for a row without `call_id`. The question row of an
+agent's question (`ask.kind: question`) carries `call_id` too, equal to its
+`ask.id`.
+
+**`call_id`** (string): the tool call's id as the harness records it,
+shared by the call and its output. Present on every `tool` row of the
+harnesses below that records one (all of them today); absent on every other
+row. Antigravity CLI writes no call id: its `call_id` is the decimal step
+index of the call's result (`"23"`), stable for the conversation.
+
+**`changes`** (array, absent when the call changes no file): one
+`{path, added, removed}` per file the call changes, in the order its input
+names them. `path` (string) is as the input writes it — absolute or
+relative to the agent's working directory, not normalized; a moved file is
+listed under its new path. `added` and `removed` (integers ≥ 0) are the
+lines the call adds and removes as counted from its input, not from the
+file on disk:
+
+- a replacement (an edit's old and new text, each of a list of edits):
+  the lines a line diff of the replaced text and its replacement adds and
+  removes, each text taken as ending with a newline, summed over the edits;
+- a whole-file write: every line of the new text added, 0 removed (the
+  overwritten text is not in the input);
+- an `apply_patch` patch (free-form, or inside a JSON string such as a
+  shell command's heredoc): its `+` and `-` lines per file;
+- a file whose text the input does not hold — a deleted file (`*** Delete
+  File`, `delete_file`), a notebook cell, a file a call names only by path
+  or location: 0 and 0.
+
+Each row counts its own call. A call the user turned down or that failed
+still counts (the transcript records what was asked), so an app summing a
+turn's rows shows what the agent tried to change.
+
+**`detail`.** `{op: "detail", call_id}` is answered by exactly one
+`{t: "detail", call_id, found, input?, output?, patch?, truncated}`, its
+`call_id` the request's. stagent reads the followed transcript backwards
+from its end each time (as `older` does; records over 8 MiB are skipped)
+until it finds the call, collecting the call's outputs written after it.
+
+- `found` (bool): false when no transcript is followed, it cannot be read
+  or it holds no call of that id (another conversation is followed now,
+  or the call's record is over 8 MiB). The frame then carries only `t`,
+  `call_id`, `found: false` and `truncated: false`.
+- `input` (string, absent when empty): the call's whole input as recorded
+  — the JSON text of its arguments as the harness wrote it (key order and
+  spacing kept; apps may reformat it), or free-form text (Codex's
+  `apply_patch` patch, code-mode JavaScript).
+- `output` (string, absent until an output is recorded, or when the
+  harness records none): the output's text — every output of the call in
+  order, separated by a blank line — with `[image]` (after a blank line)
+  for each image it carries; for a question tool, the text of its answer
+  row (`Question dismissed` when declined).
+- `patch` (string, absent when the call changes no file or its input holds
+  no text of the change): the files of `changes` as a unified diff, one
+  `--- <path>` / `+++ <path>` header per file followed by its hunks (`@@
+  -a,b +c,d @@`, then lines starting with ` `, `-`, `+` or `\ No newline at
+  end of file`). `--- /dev/null` marks a created file — an `*** Add File`
+  and every whole-file write, whether or not the file existed — and `+++
+  /dev/null` a deleted one (headers only: the patch holds no text of it);
+  a move's headers name the old and the new path. Transcripts record the
+  text an edit replaced, not where it is in the file, so **hunk line
+  numbers count from the replaced text's first line (each `apply_patch`
+  hunk from 1, its `@@` context after the range), not from the file's**:
+  apps show the lines, not the numbers. A file whose text the input does
+  not hold (0 and 0 in `changes`) has no part in it.
+- `truncated` (bool): one of `input`, `output`, `patch` was cut. The
+  limits are in UTF-8 bytes (before the `\uXXXX` escaping of the output):
+  `input` 65536 and `output` 65536, cut on a character with `…` as the
+  last character (within the limit), the start kept; `patch` 131072, cut
+  after its last whole line, so it stays a diff of its first files and
+  hunks.
+
+What each harness records (checked against recorded transcripts — the
+`internal/transcript/testdata` fixtures and real omp and Antigravity CLI
+sessions — for Claude Code's Edit, Codex's apply_patch, omp's write, Pi's
+edit, Qwen Code's write_file, OpenCode's write, Grok Build's write and
+Antigravity CLI's write_file and edit_file; the other tools' shapes follow
+their argument schemas):
+
+| harness | `call_id` from | `changes` (input keys counted) | `patch` |
+|---|---|---|---|
+| claude | `tool_use.id` | Edit (`old_string`/`new_string`), MultiEdit (`edits[]`), Write (`content`); NotebookEdit 0/0 | Edit, MultiEdit, Write |
+| codex | `call_id` | `apply_patch` (the patch's files), a patch inside another call's input (a shell heredoc) | the same |
+| omp | `toolCall.id` | write (`content`); not edit, whose input names its file inside its text; other file tools 0/0 when they name a path | write |
+| pi | `toolCall.id` | edit (`edits[]` of `oldText`/`newText`), write (`content`) | edit, write |
+| copilot | `toolCallId` | edit (`old_str`/`new_str`), create (`file_text`) | edit, create |
+| qwen | `functionCall.id` | write_file (`content`), replace / edit (`old_string`/`new_string`) | the same |
+| opencode | the tool part's `id` | write (`content`), edit (`oldString`/`newString`), multiedit (`edits[]`), patch (`patchText`, a patch) | the same |
+| grok | `toolCallId` | write (`content`), edit / search_replace (`old_string`/`new_string`); the paths of the other calls of `write` / `edit` / `delete` / `move` kind (input path, `locations`) 0/0 | write, edit, search_replace |
+| antigravity | the result's step index | write_file (`Content`), edit_file (`Target`/`Replacement`), replace_file_content (`TargetContent`/`ReplacementContent`), multi_replace_file_content (`ReplacementChunks[]`), write_to_file (`CodeContent`) | the same |
 
 ### How the tab's agent is found
 
@@ -5293,13 +5431,18 @@ directly: the terminal goes into raw mode, the session is resized to the
 terminal's size (`force`, again on every SIGWINCH), and a raw attach
 (without `since`) streams the snapshot and then the output to stdout while
 keystrokes go to `session.input` as `text` (bytes that are not UTF-8 arrive
-as U+FFFD). Replies of the local terminal to the program's queries are
-filtered out of the keystrokes — CPR `ESC [ r ; c R` (and `ESC [ ? r ; c
-R`), DA `ESC [ ? … c` / `ESC [ > … c`, DECRPM `ESC [ ? … $ y`, OSC
-10/11/12/4 colour replies and XTVERSION `ESC P > | … ESC \`; keys, mouse
-reports and focus reports (`ESC [ I` / `ESC [ O`) pass — because the holder
-answers queries itself. xterm's modified F3 (`ESC [ 1 ; m R`) cannot be told
-from a CPR and is dropped too. With an ID the holder is asked directly, so
+as U+FFFD). The resize has no pixels (see "Sizes in pixels and images").
+Replies of the local terminal to the program's queries are filtered out
+of the keystrokes — CPR `ESC [ r ; c R` (and `ESC [ ? r ; c R`), DA `ESC
+[ ? … c` / `ESC [ > … c`, DECRPM `ESC [ ? … $ y`, OSC 10/11/12/4 colour
+replies, XTVERSION `ESC P > | … ESC \` and, while the session's size has
+pixels (the attach result's and the last `resize`'s `width_px`), the pixel
+size reports `ESC [ 4 ; h ; w t` / `ESC [ 6 ; h ; w t` and Kitty graphics
+answers `ESC _ G … ESC \`; keys, mouse reports and focus reports (`ESC [
+I` / `ESC [ O`) pass — because the holder answers those queries itself.
+Without pixels the local terminal's answers to image queries reach the
+program. xterm's modified F3 (`ESC [ 1 ; m R`) cannot be told from a CPR
+and is dropped too. With an ID the holder is asked directly, so
 no daemon is needed. Without one it attaches the only live session and
 fails, listing them, when there are none or several; `--last` takes the
 live session with the newest `last_activity_at`. Neither ever picks the

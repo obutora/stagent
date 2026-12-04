@@ -1,5 +1,7 @@
 package attachcli
 
+import "sync/atomic"
+
 const (
 	esc = 0x1b
 	bel = 0x07
@@ -15,7 +17,10 @@ const maxReply = 256
 // answer would arrive as typed garbage. Filtered: CPR / DECXCPR
 // (ESC[r;cR, ESC[?r;c[;p]R), DA1/DA2 (ESC[?…c, ESC[>…c), DECRPM
 // (ESC[?…$y, ESC[…$y), OSC 10/11/12/4 colour replies and XTVERSION
-// (ESC P>|…ESC\). Keys, mouse reports and focus in/out (ESC[I, ESC[O) pass.
+// (ESC P>|…ESC\); while the holder answers image queries (images), also
+// the pixel size reports (ESC[4;h;wt, ESC[6;h;wt) and Kitty graphics
+// answers (ESC _G…ESC\). Keys, mouse reports and focus in/out (ESC[I,
+// ESC[O) pass.
 //
 // xterm encodes F3 with modifiers as ESC[1;<mod>R, which is
 // indistinguishable from a CPR and therefore dropped too.
@@ -25,6 +30,10 @@ const maxReply = 256
 // input follows shortly (a bare ESC keypress must reach the program).
 type replyFilter struct {
 	held []byte
+	// images: the holder answers image queries, as it does while the
+	// session's size has pixels (the attach result's and `resize`'s
+	// width_px); nil or false, the local terminal's answers pass.
+	images *atomic.Bool
 }
 
 type match int
@@ -52,7 +61,7 @@ func (f *replyFilter) filter(dst, src []byte) []byte {
 // not to be a reply is released up to the next ESC, which may start one.
 func (f *replyFilter) settle(dst []byte) []byte {
 	for len(f.held) > 0 {
-		switch classify(f.held) {
+		switch classify(f.held, f.images != nil && f.images.Load()) {
 		case full:
 			f.held = f.held[:0]
 			return dst
@@ -81,8 +90,9 @@ func (f *replyFilter) flush(dst []byte) []byte {
 	return dst
 }
 
-// classify matches s, which starts with ESC, against the filtered replies.
-func classify(s []byte) match {
+// classify matches s, which starts with ESC, against the filtered replies;
+// images adds the answers to image queries.
+func classify(s []byte, images bool) match {
 	switch {
 	case len(s) > maxReply:
 		return noMatch
@@ -91,18 +101,23 @@ func classify(s []byte) match {
 	}
 	switch s[1] {
 	case '[':
-		return classifyCSI(s[2:])
+		return classifyCSI(s[2:], images)
 	case ']':
 		return classifyOSC(s[2:])
 	case 'P':
 		return classifyDCS(s[2:])
+	case '_':
+		if images {
+			return classifyAPC(s[2:])
+		}
 	}
 	return noMatch
 }
 
 // classifyCSI matches what follows ESC [: an optional ? or > marker,
-// numeric parameters, then R (CPR), c (DA) or $y (DECRPM).
-func classifyCSI(b []byte) match {
+// numeric parameters, then R (CPR), c (DA), $y (DECRPM) or, with images,
+// t (a pixel size report).
+func classifyCSI(b []byte, images bool) match {
 	i := 0
 	var marker byte
 	if i < len(b) && (b[i] == '?' || b[i] == '>') {
@@ -135,6 +150,10 @@ func classifyCSI(b []byte) match {
 		}
 	case final == 'c':
 		if marker != 0 && n > 0 {
+			return full
+		}
+	case final == 't' && images:
+		if marker == 0 && n == 3 && (params[0] == '4' || params[0] == '6') && params[1] == ';' {
 			return full
 		}
 	}
@@ -199,6 +218,17 @@ func classifyDCS(b []byte) match {
 		return noMatch
 	}
 	return terminated(b[len(id):], false)
+}
+
+// classifyAPC matches what follows ESC _: a Kitty graphics answer G…ST.
+func classifyAPC(b []byte) match {
+	switch {
+	case len(b) == 0:
+		return partial
+	case b[0] != 'G':
+		return noMatch
+	}
+	return terminated(b[1:], false)
 }
 
 // terminated matches a string body ending in ST (ESC \), or BEL when

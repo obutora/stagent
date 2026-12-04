@@ -370,6 +370,20 @@ type Message struct {
 	// Ask is set on the rows of an agent's question to the user (Claude
 	// Code's AskUserQuestion, omp's ask, Codex's request_user_input).
 	Ask *Ask `json:"ask,omitempty"`
+	// CallID is a tool row's tool call id, when the harness records one
+	// (what `stagent follow`'s detail op is asked with).
+	CallID string `json:"call_id,omitempty"`
+	// Changes are the files a file-changing tool row changes, as its input
+	// tells.
+	Changes []FileChange `json:"changes,omitempty"`
+}
+
+// FileChange is what a file-changing tool call does to one file: the lines
+// it adds and removes, as counted from the call's input.
+type FileChange struct {
+	Path    string `json:"path"`
+	Added   int    `json:"added"`
+	Removed int    `json:"removed"`
 }
 
 // Kinds of Ask.

@@ -6,7 +6,6 @@ import (
 	"image"
 	"image/jpeg"
 	"slices"
-	"time"
 )
 
 // Tiles (#1974): a kind that has its pictures as pixels (Frame.Raster: the
@@ -17,17 +16,17 @@ import (
 // their own, side by side ones joined into one rectangle. The frame goes
 // whole instead (a "full" record) when there is nothing to build on or the
 // app's picture may not be the one sent last (see flow.tileableLocked),
-// and when the tiles would cost about as much as the whole (tilesUpTo,
-// maxTileRects).
+// when the tiles would cost about as much as the whole (tilesUpTo,
+// maxTileRects), and once the tiles sent since the last full frame cost
+// more bytes than it did: the whole picture puts right anything the app's
+// picture got wrong, at no more than one full frame's worth of bytes per
+// full frame's worth of tiles, so a screen that changes little (a clock
+// ticking each minute) keeps going as tiles however long it runs.
 
 const (
 	// TileSize is the side of the cells pictures are compared in, in the
 	// picture's px.
 	TileSize = 64
-	// FullEvery is how long tiles may follow the last full frame: a frame
-	// sent later goes whole, which puts right anything the app's picture
-	// got wrong.
-	FullEvery = 10 * time.Second
 	// tilesUpTo is the largest share of the cells changed that goes as
 	// tiles. Tiles cost about their share of the whole picture (scrolling
 	// the emulator's Settings: 82% of the picture as tiles took 87% of the

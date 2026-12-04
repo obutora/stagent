@@ -36,6 +36,12 @@ type frame struct {
 	Messages       []wire.Message `json:"messages"`
 	Cursor         int64          `json:"cursor"`
 	Message        string         `json:"message"`
+	CallID         string         `json:"call_id"`
+	Found          *bool          `json:"found"`
+	Input          *string        `json:"input"`
+	Output         *string        `json:"output"`
+	Patch          *string        `json:"patch"`
+	Truncated      *bool          `json:"truncated"`
 }
 
 type fixture struct {
@@ -271,6 +277,57 @@ func TestFollowOlderPages(t *testing.T) {
 	x.do(x.f.tail())
 	if fs := x.frames(); len(fs) != 1 || fs[0].Cursor != 0 || texts(fs[0].Messages) != "m70" {
 		t.Fatalf("tail %+v", fs)
+	}
+}
+
+// A tool row carries its call id and changed files, not its input or
+// output; detail answers them for the call id, found false for an unknown
+// one.
+func TestFollowDetail(t *testing.T) {
+	x := newFixture(t, sshTree())
+	p, path := x.claude(102, 101, "fix it")
+	p.fg()
+	appendTo(t, path, `{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"toolu_e1","name":"Edit","input":{"file_path":"/work/a.go","old_string":"OLD_BODY","new_string":"NEW_BODY"}}]},"timestamp":"2026-09-30T00:00:01Z"}`+"\n"+
+		`{"type":"user","message":{"role":"user","content":[{"tool_use_id":"toolu_e1","type":"tool_result","content":"OUTPUT_BODY"}]},"timestamp":"2026-09-30T00:00:02Z"}`+"\n")
+	x.do(x.f.scan())
+	raw := x.out.String()
+	fs := x.frames()
+	if len(fs) != 2 || fs[1].T != "messages" || len(fs[1].Messages) != 2 {
+		t.Fatalf("frames %+v", fs)
+	}
+	if m := fs[1].Messages[1]; m.CallID != "toolu_e1" || len(m.Changes) != 1 || m.Changes[0] != (wire.FileChange{Path: "/work/a.go", Added: 1, Removed: 1}) {
+		t.Fatalf("tool row %+v", m)
+	}
+	for _, body := range []string{"OLD_BODY", "NEW_BODY", "OUTPUT_BODY"} {
+		if strings.Contains(raw, body) {
+			t.Errorf("%s in the messages frame: %s", body, raw)
+		}
+	}
+
+	x.do(x.f.handle([]byte(`{"op":"detail","call_id":"toolu_e1"}`)))
+	fs = x.frames()
+	if len(fs) != 1 || fs[0].T != "detail" || fs[0].CallID != "toolu_e1" || fs[0].Found == nil || !*fs[0].Found ||
+		fs[0].Input == nil || *fs[0].Input != `{"file_path":"/work/a.go","old_string":"OLD_BODY","new_string":"NEW_BODY"}` ||
+		fs[0].Output == nil || *fs[0].Output != "OUTPUT_BODY" ||
+		fs[0].Patch == nil || *fs[0].Patch != "--- /work/a.go\n+++ /work/a.go\n@@ -1 +1 @@\n-OLD_BODY\n+NEW_BODY\n" ||
+		fs[0].Truncated == nil || *fs[0].Truncated {
+		t.Fatalf("detail %+v", fs)
+	}
+
+	x.do(x.f.handle([]byte(`{"op":"detail","call_id":"toolu_gone"}`)))
+	fs = x.frames()
+	if len(fs) != 1 || fs[0].T != "detail" || fs[0].CallID != "toolu_gone" || fs[0].Found == nil || *fs[0].Found ||
+		fs[0].Input != nil || fs[0].Output != nil || fs[0].Patch != nil || fs[0].Truncated == nil {
+		t.Fatalf("unknown call %+v", fs)
+	}
+}
+
+// Without a followed transcript a detail is not found.
+func TestFollowDetailWithoutTranscript(t *testing.T) {
+	x := newFixture(t, sshTree())
+	x.do(x.f.handle([]byte(`{"op":"detail","call_id":"toolu_e1"}`)))
+	if fs := x.frames(); len(fs) != 1 || fs[0].T != "detail" || fs[0].CallID != "toolu_e1" || fs[0].Found == nil || *fs[0].Found {
+		t.Fatalf("frames %+v", fs)
 	}
 }
 

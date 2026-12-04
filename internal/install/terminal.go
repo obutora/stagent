@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+
+	"github.com/obutora/stagent/internal/linediff"
 )
 
 // Terminal.app asks before closing a window, and so holds up a logout,
@@ -164,7 +166,7 @@ func hasNoWarn(profile *pnode) bool {
 // terminalDiff shows each touched profile's list before and after.
 func terminalDiff(before, after []string) string {
 	j := func(s []string) []byte { return []byte(strings.Join(s, "\n") + "\n") }
-	return unifiedDiff(terminalDomain+" noWarnProcesses", j(before), j(after))
+	return linediff.Unified(terminalDomain+" noWarnProcesses", j(before), j(after))
 }
 
 // terminalAddChange plans adding stagent to every profile that lacks it;

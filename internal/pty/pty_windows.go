@@ -227,7 +227,7 @@ func (p *conPTY) Write(b []byte) (int, error) {
 	return int(n), err
 }
 
-func (p *conPTY) Resize(cols, rows int) error {
+func (p *conPTY) Resize(cols, rows, _, _ int) error {
 	return windows.ResizePseudoConsole(p.hpc, windows.Coord{X: int16(cols), Y: int16(rows)})
 }
 

@@ -162,13 +162,13 @@ func (cs *connState) handle(ctx context.Context, c *rpc.Conn, m *wire.Msg) (any,
 		if err := h.checkLive(p.ID); err != nil {
 			return nil, err
 		}
-		if p.Cols <= 0 || p.Rows <= 0 {
-			return nil, wire.Errorf(wire.ErrBadRequest, "invalid size %dx%d", p.Cols, p.Rows)
+		if p.Cols <= 0 || p.Rows <= 0 || p.WidthPx < 0 || p.HeightPx < 0 {
+			return nil, wire.Errorf(wire.ErrBadRequest, "invalid size %dx%d (%dx%d px)", p.Cols, p.Rows, p.WidthPx, p.HeightPx)
 		}
 		if !p.Force && h.localOwnsSize() {
 			return nil, wire.Errorf(wire.ErrNotSizeOwner, "the local terminal owns the size of a passthrough session")
 		}
-		h.applySize(p.Cols, p.Rows)
+		h.applySize(p.Cols, p.Rows, p.WidthPx, p.HeightPx)
 		return struct{}{}, nil
 
 	case wire.MethodSessionScrollback:
@@ -329,7 +329,11 @@ func (cs *connState) attach(c *rpc.Conn, m *wire.Msg, p wire.AttachParams) (any,
 	}
 	h.atts[a] = struct{}{}
 	attachedChanged := h.syncAttachedLocked()
-	res := wire.AttachResult{Cols: h.sess.Cols, Rows: h.sess.Rows, Mode: mode, Offset: h.pos, Resumed: resumed}
+	widthPx, heightPx := h.pixelsLocked()
+	res := wire.AttachResult{
+		Cols: h.sess.Cols, Rows: h.sess.Rows, WidthPx: widthPx, HeightPx: heightPx,
+		Mode: mode, Offset: h.pos, Resumed: resumed,
+	}
 	h.mu.Unlock()
 	if attachedChanged {
 		h.link.wake()

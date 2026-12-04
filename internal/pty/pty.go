@@ -14,8 +14,9 @@ type PTY interface {
 	io.Reader
 	// Write sends input to the program.
 	io.Writer
-	// Resize changes the terminal size.
-	Resize(cols, rows int) error
+	// Resize changes the terminal size; widthPx, heightPx (0: unknown) are
+	// the window's pixels, which Windows does not keep.
+	Resize(cols, rows, widthPx, heightPx int) error
 	// Wait blocks until the program exits and returns its exit code
 	// (128+signal for a signal death on Unix). Safe to call repeatedly.
 	Wait() (exitCode int, err error)

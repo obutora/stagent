@@ -78,13 +78,14 @@ func (p *unixPTY) Read(b []byte) (int, error) {
 
 func (p *unixPTY) Write(b []byte) (int, error) { return p.f.Write(b) }
 
-func (p *unixPTY) Resize(cols, rows int) error {
+func (p *unixPTY) Resize(cols, rows, widthPx, heightPx int) error {
 	p.mu.RLock()
 	defer p.mu.RUnlock()
 	if p.closed {
 		return os.ErrClosed
 	}
-	return unix.IoctlSetWinsize(p.fd, unix.TIOCSWINSZ, &unix.Winsize{Col: uint16(cols), Row: uint16(rows)})
+	ws := unix.Winsize{Col: uint16(cols), Row: uint16(rows), Xpixel: uint16(widthPx), Ypixel: uint16(heightPx)}
+	return unix.IoctlSetWinsize(p.fd, unix.TIOCSWINSZ, &ws)
 }
 
 func (p *unixPTY) Wait() (int, error) {

@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/signal"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -69,6 +70,9 @@ type attached struct {
 	c      *rpc.Client
 	fd     int // stdin
 	closed chan int
+	// images: the session's size has pixels, so the holder answers image
+	// queries (replyFilter.images).
+	images atomic.Bool
 
 	// mu orders terminal output: notifications write under it, and once
 	// done is set (attach is ending) nothing more is written.
@@ -128,10 +132,12 @@ func attachTerminal(l *paths.Layout, id string, key byte) (int, error) {
 		}
 		return exitFailure, fmt.Errorf("attach %s: %w", id, err)
 	}
+	a.images.Store(res.WidthPx > 0)
 
 	reads := make(chan []byte)
 	go readInput(reads)
 	in := newInput(key)
+	in.filter.images = &a.images
 	timer := time.NewTimer(time.Hour)
 	timer.Stop()
 	process := func(text []byte, detach bool) (int, bool) {
@@ -208,6 +214,11 @@ func (a *attached) onNotify(m *wire.Msg) {
 			os.Stdout.Write(p.Data)
 		}
 		a.mu.Unlock()
+	case wire.NotifyResize:
+		var p wire.ResizeParams
+		if json.Unmarshal(m.Params, &p) == nil {
+			a.images.Store(p.WidthPx > 0)
+		}
 	case wire.NotifyClosed:
 		var p wire.ClosedParams
 		if json.Unmarshal(m.Params, &p) != nil {
@@ -287,7 +298,9 @@ func readInput(reads chan<- []byte) {
 }
 
 // localSize is the local terminal's size (stdout's, else stdin's or
-// stderr's).
+// stderr's). Not its pixels: terminals report them whether they show
+// Kitty graphics or not, and with them the holder would answer image
+// queries as if they did.
 func localSize() (cols, rows int, ok bool) {
 	for _, f := range []*os.File{os.Stdout, os.Stdin, os.Stderr} {
 		if c, r, err := term.GetSize(int(f.Fd())); err == nil && c > 0 && r > 0 {

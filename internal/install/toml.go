@@ -1,6 +1,10 @@
 package install
 
-import "strings"
+import (
+	"strings"
+
+	"github.com/obutora/stagent/internal/linediff"
+)
 
 // Minimal, line-based editing of Codex's config.toml. Only the lines we add,
 // change or remove are touched; every other byte of the file is kept.
@@ -24,7 +28,7 @@ type tomlDoc struct {
 
 func parseTOMLLines(b []byte) *tomlDoc {
 	d := &tomlDoc{eol: "\n"}
-	for _, raw := range splitLines(b) {
+	for _, raw := range linediff.SplitLines(b) {
 		d.lines = append(d.lines, tomlLine{raw: raw})
 	}
 	if len(d.lines) > 0 && strings.HasSuffix(d.lines[0].raw, "\r\n") {

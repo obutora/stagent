@@ -3,6 +3,48 @@
 Each release's section is its GitHub release notes (`scripts/release.sh`
 publishes it with the binaries).
 
+## 0.30.0
+
+### Added
+
+- Tool detail in the terminal chat view (#2034, `stagent follow`, follow
+  protocol still 1): a `tool` row of `messages` / `page` (and of
+  `transcript.get`) carries `call_id`, the harness's tool call id, and a
+  file-changing call's `changes`, `[{path, added, removed}]` counted from
+  its input (edits as a line diff of the replaced text, whole-file writes
+  as added lines, `apply_patch` patches by their `+` / `-` lines). The new
+  op `{op: "detail", call_id}` answers `{t: "detail", call_id, found,
+  input?, output?, patch?, truncated}` read from the followed transcript
+  at that moment: the call's whole input, its output (images as
+  `[image]`, a question's answer row) and the change as a unified diff,
+  cut at 64 KiB, 64 KiB and 128 KiB (`truncated: true`); `found: false`
+  when the transcript holds no such call. A row with `call_id` is how an
+  app knows `detail` works. PROTOCOL.md ("Tool detail") lists what each
+  harness records.
+- Images in kept shells (#1986): `session.resize` takes the text area in
+  pixels (`width_px`, `height_px`: cols × the cell's width, rows × its
+  height), sent by a client whose terminal shows Kitty graphics. The
+  holder puts them into the PTY's window size (Linux and macOS) and
+  reports them in the attach result and `resize`; and while the size has
+  them it answers, in the place of the app (which does not answer queries
+  in a kept shell), `CSI 14 t`, `CSI 16 t` and Kitty graphics queries
+  (`a=q`) with the app's answer — so a plain `kitten icat` shows its image
+  in a kept shell. Each query is answered once, when the program writes
+  it, never again for the bytes replayed to a resuming client nor once
+  per attached client. A size without pixels (an older app, the desktop
+  app, `stagent attach`) answers none of them, as before. While the size
+  has pixels, `stagent attach` filters its terminal's own answers to these
+  queries (`ESC [ 4 ; … t`, `ESC [ 6 ; … t`, `ESC _ G … ESC \`) out of
+  the keystrokes.
+
+### Changed
+
+- Screen pictures (#2047): tiles are no longer cut off by a whole frame
+  every 10 s; a whole frame is sent once the tiles since the last one cost
+  more bytes than it did. A screen that changes little (a clock each
+  minute) stays tiles, and the whole frame that puts right what the
+  picture got wrong costs at most as much as the tiles before it.
+
 ## 0.29.0
 
 ### Added
