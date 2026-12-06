@@ -19,6 +19,11 @@ import (
 // wire.Message).
 const RoleToolOutput = "tool_output"
 
+// RoleSubagent: an Entry reporting what became of a subagent (Sub; never a
+// wire.Message). CallID is the tool call that started it, when the record
+// names it.
+const RoleSubagent = "subagent"
+
 // Entry is one entry of a conversation as the harness recorded it, before
 // it is shaped for the chat view (wire.Message) or the relay document.
 // Each harness's parser reads its records as entries; messages shapes them
@@ -40,6 +45,7 @@ type Entry struct {
 	Touched []string
 	Time    int64 // unix ms
 	Ask     *wire.Ask
+	Sub     *SubagentEvent // RoleSubagent
 }
 
 // Image is one image of an entry: Data (decoded) when the transcript holds
@@ -58,7 +64,7 @@ const imageRow = "[image]"
 // call carries its id and the counts of the files it changes, never its
 // input or output (`stagent follow`'s detail op reads those).
 func (e Entry) message() (wire.Message, bool) {
-	if e.Role == RoleToolOutput {
+	if e.Role == RoleToolOutput || e.Role == RoleSubagent {
 		return wire.Message{}, false
 	}
 	m := wire.Message{Role: e.Role, ToolName: e.ToolName, Time: e.Time, Ask: e.Ask}
@@ -102,8 +108,9 @@ const maxEntryLine = 64 << 20
 // ReadEntries reads harness's transcript at path from its start up to end
 // (bytes; end <= 0 or past the file: the whole file) as entries, complete
 // records only as ReadFrom reads them: thinking/reasoning, sub-agents'
-// (sidechain) records and harness noise are left out — the same rows
-// transcript.get leaves out — and tool outputs are in.
+// (sidechain) records and reports (RoleSubagent) and harness noise are
+// left out — the same rows transcript.get leaves out — and tool outputs
+// are in.
 func ReadEntries(path, harness string, end int64) ([]Entry, error) {
 	f, err := os.Open(path)
 	if err != nil {
@@ -141,7 +148,11 @@ func ReadEntries(path, harness string, end int64) ([]Entry, error) {
 		}
 		if !over && len(line) > 0 {
 			lk.start = start
-			out = append(out, parseEntries(harness, line, lk.asked)...)
+			for _, e := range parseEntries(harness, line, lk.asked) {
+				if e.Role != RoleSubagent {
+					out = append(out, e)
+				}
+			}
 		}
 		if err != nil { // io.EOF
 			return out, nil

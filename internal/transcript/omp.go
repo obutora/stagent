@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"path/filepath"
+	"regexp"
 	"strings"
 
 	"github.com/obutora/stagent/internal/harness"
@@ -124,6 +125,9 @@ func (c *ompContents) UnmarshalJSON(b []byte) error {
 }
 
 func parseOmp(line []byte) []Entry {
+	if bytes.HasPrefix(line, []byte(`{"type":"custom_message"`)) {
+		return ompJobResults(line)
+	}
 	if !bytes.HasPrefix(line, []byte(`{"type":"message"`)) && !bytes.Contains(line, []byte(`"type":"message"`)) {
 		return nil
 	}
@@ -182,8 +186,94 @@ func parseOmp(line []byte) []Entry {
 		}
 		texts, images := ompTextAndImages(r.Message.Content)
 		out = append(out, toolOutput(r.Message.ToolName, r.Message.ToolCallID, strings.Join(texts, "\n\n"), images, t)...)
+		if r.Message.ToolName == ompTaskTool {
+			out = append(out, ompTaskProgress(r.Message, t)...)
+		}
+		for _, s := range texts {
+			out = append(out, ompTaskResults(s, t)...)
+		}
 	}
 	return out
+}
+
+// ompTaskTool is omp's tool that starts subagents, each written to
+// <session file without .jsonl>/<task id>.jsonl.
+const ompTaskTool = "task"
+
+// ompTaskProgress reads the subagents of a task call from its result's
+// details: progress holds one {id, status} per subagent (pending or
+// running while they run in the background). An error result without
+// them is a call whose subagents failed.
+func ompTaskProgress(m ompMessage, t int64) []Entry {
+	var d struct {
+		Progress []struct {
+			ID     string `json:"id"`
+			Status string `json:"status"`
+		} `json:"progress"`
+	}
+	_ = json.Unmarshal(m.Details, &d)
+	var out []Entry
+	for _, p := range d.Progress {
+		if p.ID != "" {
+			out = append(out, subagentEvent(m.ToolCallID, p.ID, "", ompSubagentStatus(p.Status), t))
+		}
+	}
+	if len(out) == 0 && m.IsError {
+		out = append(out, subagentEvent(m.ToolCallID, "", "", wire.SubagentFailed, t))
+	}
+	return out
+}
+
+// ompTaskResult is the head of the report of a background task that
+// ended, as omp delivers it (an async-result message, a wait result).
+var ompTaskResult = regexp.MustCompile(`<task-result id="([^"]+)"[^>]*?\sstatus="([^"]*)"`)
+
+// ompTaskResults reads the reports of ended tasks in text.
+func ompTaskResults(text string, t int64) []Entry {
+	if !strings.Contains(text, "<task-result ") {
+		return nil
+	}
+	var out []Entry
+	for _, m := range ompTaskResult.FindAllStringSubmatch(text, -1) {
+		out = append(out, subagentEvent("", m[1], "", ompSubagentStatus(m[2]), t))
+	}
+	return out
+}
+
+// ompJobResults reads the reports of ended tasks of a custom_message
+// record (async-result: omp delivering background jobs' results).
+func ompJobResults(line []byte) []Entry {
+	var r struct {
+		CustomType string          `json:"customType"`
+		Content    json.RawMessage `json:"content"`
+		Timestamp  string          `json:"timestamp"`
+	}
+	if json.Unmarshal(line, &r) != nil || r.CustomType != "async-result" {
+		return nil
+	}
+	s, ok := jsonString(r.Content)
+	if !ok {
+		var c ompContents
+		if json.Unmarshal(r.Content, &c) != nil {
+			return nil
+		}
+		texts, _ := ompTextAndImages(c)
+		s = strings.Join(texts, "\n")
+	}
+	return ompTaskResults(s, parseTime(r.Timestamp))
+}
+
+// ompSubagentStatus is the Subagent status of an omp task status:
+// pending and running run; completed completed; any other (failed,
+// cancelled, aborted) failed.
+func ompSubagentStatus(s string) string {
+	switch s {
+	case "pending", "running", "":
+		return wire.SubagentRunning
+	case "completed":
+		return wire.SubagentCompleted
+	}
+	return wire.SubagentFailed
 }
 
 // ompTextAndImages are the non-blank texts and the images of content

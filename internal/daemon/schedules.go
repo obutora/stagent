@@ -329,35 +329,19 @@ func (d *Daemon) startLocked(s *wire.Schedule, run wire.ScheduleRun) runStart {
 	return runStart{*s, run}
 }
 
-// startRun starts the holder of a run: `stagent run --detached` with the
-// login shell's environment taken now (loginenv, 5 s at most; the daemon's
-// own when that fails), $SHELL -c '<command>' in the schedule's directory
-// on a 120×40 terminal.
+// startRun starts the holder of a run (spawnDetached): $SHELL -c
+// '<command>' in the schedule's directory.
 func (d *Daemon) startRun(r runStart) {
-	env := os.Environ()
-	if login, err := d.opts.LoginEnv(); err != nil {
-		d.logf("daemon: schedule %s: login shell environment: %v (using the daemon's)", r.s.ID, err)
-	} else {
-		env = loginenv.Merge(env, login)
-	}
+	env := d.detachedEnv("schedule " + r.s.ID)
 	sid := r.run.SessionID
-	logPath := filepath.Join(d.layout.LogDir, sid+".log")
-	args := []string{
-		"run", "--detached", "--id", sid,
-		"--cols", strconv.Itoa(runCols), "--rows", strconv.Itoa(runRows),
-		"--cwd", r.s.Cwd, "--schedule", r.s.ID, "--run", r.run.RunID, "--",
-	}
 	exe, err := daemonclient.Exe()
-	args = append(args, d.runCommand(exe, env, r.s, sid)...)
 	pid, outsideGUI := 0, false
 	if err == nil {
-		d.mu.Lock()
-		closed := d.closed
-		d.mu.Unlock()
-		if closed {
-			return
-		}
-		pid, outsideGUI, err = d.opts.SpawnHolder(exe, args, d.layout.Home, env, logPath)
+		extra := []string{"--schedule", r.s.ID, "--run", r.run.RunID}
+		pid, outsideGUI, err = d.spawnDetached(exe, sid, r.s.Cwd, extra, d.runCommand(exe, env, r.s, sid), env)
+	}
+	if errors.Is(err, errClosing) {
+		return
 	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
@@ -366,11 +350,56 @@ func (d *Daemon) startRun(r runStart) {
 		return
 	}
 	if p := d.pendingRuns[r.run.RunID]; p != nil {
-		p.pid, p.logPath = pid, logPath
+		p.pid, p.logPath = pid, d.holderLog(sid)
 		if outsideGUI {
 			d.runOutsideGUILocked(p)
 		}
 	}
+}
+
+// errClosing: the daemon is shutting down, so no holder was started.
+var errClosing = errors.New("the daemon is shutting down")
+
+// detachedEnv is the environment a detached holder starts with: the
+// login shell's taken now (loginenv, 5 s at most) over the daemon's, or
+// the daemon's own when that fails (logged as what's).
+func (d *Daemon) detachedEnv(what string) []string {
+	env := os.Environ()
+	login, err := d.opts.LoginEnv()
+	if err != nil {
+		d.logf("daemon: %s: login shell environment: %v (using the daemon's)", what, err)
+		return env
+	}
+	return loginenv.Merge(env, login)
+}
+
+// spawnDetached starts the holder of session sid — exe's `run --detached`
+// on a runCols×runRows terminal in cwd, with the flags extra, running
+// command — in env, its output in holderLog(sid), unless the daemon is
+// shutting down (errClosing). outsideGUI: macOS started it outside the
+// GUI login session (proc.StartHolder).
+func (d *Daemon) spawnDetached(exe, sid, cwd string, extra, command, env []string) (pid int, outsideGUI bool, err error) {
+	args := []string{
+		"run", "--detached", "--id", sid,
+		"--cols", strconv.Itoa(runCols), "--rows", strconv.Itoa(runRows), "--cwd", cwd,
+	}
+	args = append(append(append(args, extra...), "--"), command...)
+	d.mu.Lock()
+	closed := d.closed
+	d.mu.Unlock()
+	if closed {
+		return 0, false, errClosing
+	}
+	return d.opts.SpawnHolder(exe, args, d.layout.Home, env, d.holderLog(sid))
+}
+
+// holderLog is the log of session id's detached holder.
+func (d *Daemon) holderLog(id string) string { return filepath.Join(d.layout.LogDir, id+".log") }
+
+// holderExitedDuringStart is why a detached holder whose log is logPath
+// failed: it exited before its session registered.
+func holderExitedDuringStart(logPath string) string {
+	return "holder exited during start" + logTail(logPath)
 }
 
 // runArgv is what a schedule's run executes: $SHELL -c '<command>', the
@@ -402,7 +431,7 @@ func (d *Daemon) reviewRunsLocked() {
 			d.endRunLocked(id, wire.RunUndetermined, nil, "")
 		case p.restored:
 		case p.pid > 0 && !proc.Alive(p.pid):
-			d.endRunLocked(id, wire.RunFailed, nil, "holder exited during start"+logTail(p.logPath))
+			d.endRunLocked(id, wire.RunFailed, nil, holderExitedDuringStart(p.logPath))
 		case late:
 			d.endRunLocked(id, wire.RunFailed, nil, "holder did not start within "+d.opts.RunStartGrace.String()+logTail(p.logPath))
 		}

@@ -178,7 +178,7 @@ func TestWants(t *testing.T) {
 	def := wire.Config{}.WithDefaults().Notify
 	off, on := false, true
 	custom := def
-	custom.Reasons = wire.NotifyReasons{NeedsApproval: &off, Terminal: &on, Exited: wire.ExitedAll}
+	custom.Reasons = wire.NotifyReasons{NeedsApproval: &off, Terminal: &on, Exited: wire.ExitedAll, Delegation: &off}
 	custom = wire.Config{Notify: custom}.WithDefaults().Notify
 	n := func(reason, level string) wire.NotificationData {
 		return wire.NotificationData{Reason: reason, Level: level}
@@ -194,10 +194,12 @@ func TestWants(t *testing.T) {
 		{def, n("terminal", wire.LevelInfo), false},
 		{def, n("exited", wire.LevelInfo), false},
 		{def, n("exited", wire.LevelWarn), true},
+		{def, n(wire.ReasonDelegation, wire.LevelInfo), true},
 		{custom, n("needs_approval", wire.LevelInfo), false},
 		{custom, n("waiting_input", wire.LevelInfo), true},
 		{custom, n("terminal", wire.LevelInfo), true},
 		{custom, n("exited", wire.LevelInfo), true},
+		{custom, n(wire.ReasonDelegation, wire.LevelInfo), false},
 	} {
 		if got := Wants(c.cfg, c.n); got != c.want {
 			t.Errorf("Wants(%+v, %s/%s) = %v", c.cfg.Reasons, c.n.Reason, c.n.Level, got)

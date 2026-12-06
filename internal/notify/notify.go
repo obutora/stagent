@@ -178,6 +178,8 @@ func Wants(cfg wire.NotifyConfig, n wire.NotificationData) bool {
 		return on(r.Schedule)
 	case wire.ReasonUsageLimit:
 		return on(r.UsageLimit)
+	case wire.ReasonDelegation:
+		return on(r.Delegation)
 	case "exited":
 		return r.Exited == wire.ExitedAll || r.Exited == wire.ExitedError && n.Level == wire.LevelWarn
 	}

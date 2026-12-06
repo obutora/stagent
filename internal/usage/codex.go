@@ -105,7 +105,7 @@ func parseCodex(st *lineState, line []byte) (record, bool) {
 	if err != nil {
 		return record{}, false
 	}
-	if rl, ok := codexRateLimits(p.RateLimits, at); ok && (st.Limits == nil || rl.At >= st.Limits.At) {
+	if rl, ok := CodexRateLimits(p.RateLimits, at); ok && (st.Limits == nil || rl.At >= st.Limits.At) {
 		st.Limits = &rl
 	}
 	if p.Info == nil {
@@ -170,11 +170,11 @@ type RateLimits struct {
 	Windows []Window `json:"windows"`
 }
 
-// codexRateLimits reads a token_count's rate_limits written at at: its
+// CodexRateLimits reads a token_count's rate_limits written at at: its
 // primary and secondary windows (readWindowPair) and plan_type. ok is
 // false when no window is complete (rate_limits null or empty, both
 // windows null).
-func codexRateLimits(raw json.RawMessage, at time.Time) (RateLimits, bool) {
+func CodexRateLimits(raw json.RawMessage, at time.Time) (RateLimits, bool) {
 	var rl struct {
 		Primary   json.RawMessage `json:"primary"`
 		Secondary json.RawMessage `json:"secondary"`

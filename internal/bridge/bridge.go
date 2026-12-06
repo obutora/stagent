@@ -389,6 +389,10 @@ func (b *Bridge) hello(m *wire.Msg) (any, error) {
 	if wire.StoppedAgentsServedOn(b.goos) {
 		caps = append(caps, wire.CapStoppedAgents)
 	}
+	// The daemon takes delegation requests on Linux and macOS only.
+	if wire.DelegationServedOn(b.goos) {
+		caps = append(caps, wire.CapDelegation)
+	}
 	res := wire.HelloResult{
 		Protocol:     version.Protocol,
 		Version:      version.Version,

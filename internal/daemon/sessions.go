@@ -47,6 +47,11 @@ type session struct {
 	// those that may count, stopped by the next hook (replyIdleLocked).
 	hookAt    int64
 	replyIdle Timer
+	// childWake waits for the agent's own turn after the last child its
+	// turn waited on stopped; childScan is how far its Codex rollout was
+	// read for its children (codex.go; its own lock, not Daemon.mu).
+	childWake Timer
+	childScan codexScan
 	// agentSeen: a probe found the promoted agent running; missed counts
 	// the probes that did not since the promotion.
 	agentSeen bool
@@ -94,6 +99,15 @@ type session struct {
 	// (sessionend.go): a hangup there is a hangup when the holder reports
 	// the exit it caused.
 	endSignal string
+
+	// promptAt is when the session's agent last had a prompt submitted
+	// (its prompt hook; unix ms by Options.Now): the send gate's newer
+	// prompt (sendgate.go).
+	promptAt int64
+	// idlePromptAt is the time of the hook-derived waiting_input that
+	// claude's idle_prompt set (0: another hook set the last one): the
+	// agent rests at its prompt, no question or dialog (restsAtPrompt).
+	idlePromptAt int64
 }
 
 func (s *session) stopTimers() {
@@ -104,6 +118,10 @@ func (s *session) stopTimers() {
 	}
 	s.gone, s.remove, s.debounce, s.graceTimers = nil, nil, nil, nil
 	s.stopReplyIdle()
+	if s.childWake != nil {
+		s.childWake.Stop()
+		s.childWake = nil
+	}
 }
 
 // stopReplyIdle stops the timer of the session's idle_prompt, if any
@@ -168,11 +186,13 @@ func (d *Daemon) holderRegister(cs *connState, ws wire.Session) (wire.HolderRegi
 		// The nickname is the daemon's; the holder only mirrors it.
 		held := ws.Nickname
 		ws.Nickname = s.s.Nickname
+		ws.LimitStop, ws.Resume = s.s.LimitStop, s.s.Resume
 		state, source := s.s.State, s.s.StateSource
 		s.s = ws
 		s.s.State, s.s.StateSource, s.s.StateSince = state, source, s.since.At
 		s.taskWant, s.cwd = ws.TaskID, cwd
 		s.s.TaskID = d.taskOfLocked(s)
+		s.s.DelegatedBy = d.delegatedByLocked(ws.ID)
 		s.track = s.track.holderInput(ws.LastInputAt).holderReport(ws.State, ws.StateSource, now)
 		d.recomputeLocked(s, true)
 		d.sessionChangedLocked(s)
@@ -200,8 +220,10 @@ func (d *Daemon) holderRegister(cs *connState, ws wire.Session) (wire.HolderRegi
 	}
 	s := &session{s: ws, holder: cs, base: ws.Harness, taskWant: ws.TaskID, cwd: cwd}
 	s.s.TaskID = d.taskOfLocked(s)
+	s.s.DelegatedBy = d.delegatedByLocked(ws.ID)
 	s.s.Nickname = nick
 	d.storeNicknameLocked(ws.ID, nick)
+	s.s.LimitStop, s.s.Resume = d.resumeFieldsLocked(ws.ID)
 	// Its chat message from before a daemon restart is on the phone:
 	// resolved when the session settles.
 	if d.chatSent[ws.ID] {
@@ -294,7 +316,7 @@ func (d *Daemon) holderUpdate(cs *connState, p wire.SessionPatch) {
 		}
 		s.track = s.track.holderReport(*p.State, source, now)
 		if daemonHarnesses[s.s.Harness].turnEndsUnheard && *p.State == wire.StateIdle {
-			if t := s.track.quietEnded(); t != s.track {
+			if t := s.track.quietEnded(); t.Hook != s.track.Hook {
 				// The turn ended with no hook: so did its last check.
 				s.track = t
 				d.endCheckWatchLocked(s)
@@ -391,6 +413,7 @@ func (d *Daemon) endLocked(s *session, exitCode int, lost, hungUp bool) {
 	s.ended = true
 	// Its nickname stays while it is listed, but not past a restart.
 	d.storeNicknameLocked(s.s.ID, "")
+	d.resumeSessionEndedLocked(s)
 	code := exitCode
 	s.s.ExitCode = &code
 	s.s.Attached = false // its holder and clients are gone
@@ -412,6 +435,7 @@ func (d *Daemon) endLocked(s *session, exitCode int, lost, hungUp bool) {
 	if lost {
 		d.agentLostLocked(s) // before its record would be marked ended
 	}
+	d.delegationChildEndedLocked(s, exitCode, lost, hungUp)
 	d.sessionChangedLocked(s)
 	// A task this session prepared is interrupted.
 	d.reviewTasksLocked(time.Now())
@@ -430,24 +454,26 @@ func (d *Daemon) endLocked(s *session, exitCode int, lost, hungUp bool) {
 	})
 }
 
-// recomputeLocked derives the session state, and the question it waits on,
-// from its track. On a change it updates the session, cancels approvals
-// the terminal already answered (when cancelApprovals) and (re)starts the
-// debounce of state_changed; a hook saying the agent works again (a prompt
-// was submitted, a question answered) settles the session's pushes. It
-// reports whether the session changed; the caller broadcasts.
+// recomputeLocked derives the session state, the question it waits on and
+// the children it works for from its track. On a change it updates the
+// session, cancels approvals the terminal already answered (when
+// cancelApprovals) and (re)starts the debounce of state_changed; a hook
+// saying the agent works again (a prompt was submitted, a question
+// answered) settles the session's pushes. It reports whether the session
+// changed; the caller broadcasts.
 func (d *Daemon) recomputeLocked(s *session, cancelApprovals bool) bool {
 	state, source := s.track.merged()
 	q := s.track.question()
 	d.followQuestionLocked(s, q)
+	shown := false
 	if q != s.s.Question {
-		s.s.Question = q
-		if state == s.s.State && source == s.s.StateSource {
-			return true
-		}
+		s.s.Question, shown = q, true
+	}
+	if n := s.track.childrenWorking(); n != s.s.ChildrenWorking {
+		s.s.ChildrenWorking, shown = n, true
 	}
 	if state == s.s.State && source == s.s.StateSource {
-		return false
+		return shown
 	}
 	s.since = s.since.change(s.s.State, state, source, s.s.LastInputAt, d.opts.Now().UnixMilli(),
 		int64(d.eff.IdleAfterMs)+redrawGraceMs)

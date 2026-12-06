@@ -21,7 +21,7 @@ func TestAgentRefusedOnEveryMethod(t *testing.T) {
 	l := isolate(t)
 	var agent atomic.Bool
 	agent.Store(true)
-	guard := &harness.Guard{
+	guard := &harness.Guard{Lineage: harness.Lineage{
 		PeerPID: func(net.Conn) (int, error) { return 42, nil },
 		Table: harness.Table{
 			Process: func(pid int) (ptable.Proc, bool) {
@@ -33,7 +33,7 @@ func TestAgentRefusedOnEveryMethod(t *testing.T) {
 			},
 			Argv: func(int) ([]string, error) { return nil, os.ErrPermission },
 		},
-	}
+	}}
 	id := wire.NewSessionID()
 	done := runDetached(t, Options{
 		Command: []string{"sh", "-c", "read x"}, Detached: true, ID: id, Cols: 80, Rows: 24,

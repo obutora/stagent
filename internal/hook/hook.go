@@ -318,7 +318,7 @@ func readPayload(r io.Reader) []byte {
 // the camelCase ones are Antigravity CLI's (hook/antigravity.go).
 var salvageFields = []string{
 	"hook_event_name", "session_id", "transcript_path", "cwd", "tool_name",
-	"notification_type", "permission_mode", "type", "thread-id",
+	"notification_type", "permission_mode", "type", "thread-id", "agent_id",
 	"hookEventName", "conversationId", "transcriptPath",
 }
 

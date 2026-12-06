@@ -19,29 +19,31 @@ import (
 
 // frame is any frame of the stream.
 type frame struct {
-	T              string         `json:"t"`
-	Version        string         `json:"version"`
-	FollowProtocol int            `json:"follow_protocol"`
-	OS             string         `json:"os"`
-	Arch           string         `json:"arch"`
-	Mux            string         `json:"mux"`
-	Reason         string         `json:"reason"`
-	Diag           string         `json:"diag"`
-	Agents         []agentInfo    `json:"agents"`
-	Selected       *string        `json:"selected"`
-	Key            string         `json:"key"`
-	Path           string         `json:"path"`
-	Harness        string         `json:"harness"`
-	Reset          bool           `json:"reset"`
-	Messages       []wire.Message `json:"messages"`
-	Cursor         int64          `json:"cursor"`
-	Message        string         `json:"message"`
-	CallID         string         `json:"call_id"`
-	Found          *bool          `json:"found"`
-	Input          *string        `json:"input"`
-	Output         *string        `json:"output"`
-	Patch          *string        `json:"patch"`
-	Truncated      *bool          `json:"truncated"`
+	T              string           `json:"t"`
+	Version        string           `json:"version"`
+	FollowProtocol int              `json:"follow_protocol"`
+	OS             string           `json:"os"`
+	Arch           string           `json:"arch"`
+	Mux            string           `json:"mux"`
+	Reason         string           `json:"reason"`
+	Diag           string           `json:"diag"`
+	Agents         []agentInfo      `json:"agents"`
+	Selected       *string          `json:"selected"`
+	Key            string           `json:"key"`
+	Path           string           `json:"path"`
+	Harness        string           `json:"harness"`
+	Reset          bool             `json:"reset"`
+	Messages       []wire.Message   `json:"messages"`
+	Cursor         int64            `json:"cursor"`
+	Message        string           `json:"message"`
+	CallID         string           `json:"call_id"`
+	Found          *bool            `json:"found"`
+	Input          *string          `json:"input"`
+	Output         *string          `json:"output"`
+	Patch          *string          `json:"patch"`
+	Truncated      *bool            `json:"truncated"`
+	Subagent       string           `json:"subagent"`
+	Subagents      []subagentDetail `json:"subagents"`
 }
 
 type fixture struct {
@@ -328,6 +330,75 @@ func TestFollowDetailWithoutTranscript(t *testing.T) {
 	x.do(x.f.handle([]byte(`{"op":"detail","call_id":"toolu_e1"}`)))
 	if fs := x.frames(); len(fs) != 1 || fs[0].T != "detail" || fs[0].CallID != "toolu_e1" || fs[0].Found == nil || *fs[0].Found {
 		t.Fatalf("frames %+v", fs)
+	}
+}
+
+// A subagent-starting row carries its subagents; when one ends, a
+// subagents frame tells the row's new state, and detail carries each
+// subagent's conversation, older pages of which are asked with subagent.
+func TestFollowSubagents(t *testing.T) {
+	x := newFixture(t, sshTree())
+	p, path := x.claude(102, 101, "delegate")
+	p.fg()
+	// The records come after the agent's process started.
+	t0 := x.tr.base.Add(time.Hour).Truncate(time.Second).UTC()
+	stamp := func(d time.Duration) string { return t0.Add(d).Format(time.RFC3339) }
+	appendTo(t, path, `{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"toolu_a","name":"Agent","input":{"description":"Find the bug","prompt":"Find it.","run_in_background":true}}]},"timestamp":"`+stamp(time.Second)+`"}`+"\n"+
+		`{"type":"user","message":{"role":"user","content":[{"tool_use_id":"toolu_a","type":"tool_result","content":"Async agent launched successfully."}]},"toolUseResult":{"isAsync":true,"status":"async_launched","agentId":"a1","description":"Find the bug"},"timestamp":"`+stamp(2*time.Second)+`"}`+"\n")
+	child := filepath.Join(strings.TrimSuffix(path, ".jsonl"), "subagents", "agent-a1.jsonl")
+	var conv strings.Builder
+	conv.WriteString(`{"isSidechain":true,"agentId":"a1","type":"user","message":{"role":"user","content":"Find it."},"timestamp":"` + stamp(2*time.Second) + `"}` + "\n")
+	for i := range 40 {
+		fmt.Fprintf(&conv, `{"isSidechain":true,"agentId":"a1","type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"step %d"}]},"timestamp":"%s"}`+"\n", i, stamp(3*time.Second))
+	}
+	write(t, child, conv.String(), time.Time{})
+
+	x.do(x.f.scan())
+	fs := x.frames()
+	running := wire.Subagent{ID: "a1", Name: "Find the bug", Status: wire.SubagentRunning, Started: t0.Add(2 * time.Second).UnixMilli(), Last: "step 39"}
+	if len(fs) != 2 || fs[1].T != "messages" || len(fs[1].Messages) != 2 || len(fs[1].Messages[1].Subagents) != 1 || fs[1].Messages[1].Subagents[0] != running {
+		t.Fatalf("frames %+v", fs)
+	}
+	if strings.Contains(x.out.String(), "step 0") {
+		t.Fatal("the subagent's conversation in the messages frame")
+	}
+
+	appendTo(t, path, `{"type":"user","origin":{"kind":"task-notification"},"message":{"role":"user","content":"<task-notification>\n<task-id>a1</task-id>\n<tool-use-id>toolu_a</tool-use-id>\n<status>failed</status>\n</task-notification>"},"timestamp":"`+stamp(time.Minute)+`"}`+"\n")
+	x.do(x.f.tail())
+	failed := running
+	failed.Status, failed.Ended = wire.SubagentFailed, t0.Add(time.Minute).UnixMilli()
+	fs = x.frames()
+	if len(fs) != 1 || fs[0].T != "subagents" || fs[0].Key != "claude:102" || fs[0].CallID != "toolu_a" ||
+		len(fs[0].Subagents) != 1 || fs[0].Subagents[0].Subagent != failed {
+		t.Fatalf("tail frames %+v", fs)
+	}
+	x.do(x.f.tail())
+	if fs := x.frames(); len(fs) != 0 {
+		t.Fatalf("unchanged tail wrote %+v", fs)
+	}
+
+	x.do(x.f.handle([]byte(`{"op":"detail","call_id":"toolu_a"}`)))
+	fs = x.frames()
+	if len(fs) != 1 || fs[0].Found == nil || !*fs[0].Found || fs[0].Subagent != "" || len(fs[0].Subagents) != 1 {
+		t.Fatalf("detail %+v", fs)
+	}
+	d := fs[0].Subagents[0]
+	if d.Subagent != failed || len(d.Messages) != 30 || d.Messages[0].Text != "step 10" || d.Cursor == 0 {
+		t.Fatalf("subagent detail %+v", d)
+	}
+
+	x.do(x.f.handle(fmt.Appendf(nil, `{"op":"detail","call_id":"toolu_a","subagent":"a1","before":%d}`, d.Cursor)))
+	fs = x.frames()
+	if len(fs) != 1 || fs[0].Subagent != "a1" || fs[0].Found == nil || !*fs[0].Found || len(fs[0].Subagents) != 1 {
+		t.Fatalf("older subagent page %+v", fs)
+	}
+	if older := fs[0].Subagents[0]; texts(older.Messages) != "Find it.,step 0,step 1,step 2,step 3,step 4,step 5,step 6,step 7,step 8,step 9" || older.Cursor != 0 {
+		t.Fatalf("older page %+v", older)
+	}
+
+	x.do(x.f.handle([]byte(`{"op":"detail","call_id":"toolu_a","subagent":"a2"}`)))
+	if fs := x.frames(); len(fs) != 1 || fs[0].Subagent != "a2" || fs[0].Found == nil || *fs[0].Found || fs[0].Subagents != nil {
+		t.Fatalf("unknown subagent %+v", fs)
 	}
 }
 

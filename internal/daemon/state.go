@@ -31,6 +31,12 @@ type stateTrack struct {
 	InputAt int64
 
 	Exited bool // the child process ended
+
+	// Children are the agent's children (background subagents) known to
+	// work, by id; Awaiting: the agent's turn ended while some did, and
+	// it works on until they are done (children.go).
+	Children []string
+	Awaiting bool
 }
 
 // holderReport applies a state the holder derived from the PTY (terminal
@@ -109,8 +115,8 @@ func (t stateTrack) hookQuestion(q *wire.Question, at int64) stateTrack {
 	return t
 }
 
-// hookClear drops the hook-derived state (SessionEnd: the harness left, the
-// PTY-derived state is all that remains).
+// hookClear drops the hook-derived state: the PTY-derived state is all
+// that remains, but for a turn that waits on its children (Awaiting).
 func (t stateTrack) hookClear() stateTrack {
 	t.Hook, t.HookAt, t.Question = "", 0, nil
 	return t
@@ -136,20 +142,25 @@ func (t stateTrack) question() *wire.Question {
 	return t.Question
 }
 
-// exited marks the child process as ended.
+// exited marks the child process (the agent) as ended; the children it
+// started (subagents) go with it.
 func (t stateTrack) exited() stateTrack {
 	t.Exited = true
+	t.Children, t.Awaiting = nil, false
 	return t
 }
 
 // merged is the session state and the source it came from: process exit
-// beats everything, then a hook state in force, then the holder's report.
+// beats everything, then a hook state in force, then a turn that waits on
+// its children (working), then the holder's report.
 func (t stateTrack) merged() (state, source string) {
 	switch {
 	case t.Exited:
 		return wire.StateExited, wire.SourceProcess
 	case t.Hook != "":
 		return t.Hook, wire.SourceHook
+	case t.Awaiting:
+		return wire.StateWorking, wire.SourceHook
 	case t.Holder != "":
 		return t.Holder, t.HolderSource
 	}
@@ -218,6 +229,10 @@ const (
 	// menu down or dismissing it (Grok Build), or stopping the turn
 	// (OpenCode's session.execution.interrupted).
 	hookStopCancelled = "StopCancelled"
+	// hookSubagentStart and hookSubagentStop: a child of the agent (a
+	// subagent, agent_id) started or stopped (Claude Code, Codex).
+	hookSubagentStart = "SubagentStart"
+	hookSubagentStop  = "SubagentStop"
 	codexNotify       = "notify"
 )
 
@@ -234,6 +249,16 @@ type hookPayload struct {
 	ToolName             string          `json:"tool_name"`
 	ToolInput            json.RawMessage `json:"tool_input"`
 	LastAssistantMessage string          `json:"last_assistant_message"`
+	// Error: Claude Code's StopFailure, the kind of API error that ended
+	// the turn ("rate_limit"). TerminationReason: Antigravity CLI's Stop,
+	// how the turn ended ("ERROR", "USER_CANCELED").
+	Error             json.RawMessage `json:"error"`
+	TerminationReason string          `json:"terminationReason"`
+	// AgentID is the child a SubagentStart or SubagentStop is about;
+	// BackgroundTasks the agent's background work alive at its Stop
+	// (Claude Code).
+	AgentID         string           `json:"agent_id"`
+	BackgroundTasks []backgroundTask `json:"background_tasks"`
 
 	// Codex notify program (agent-turn-complete).
 	Type                     string `json:"type"`

@@ -12,6 +12,7 @@ import (
 	"github.com/obutora/stagent/internal/attachcli"
 	"github.com/obutora/stagent/internal/bridge"
 	"github.com/obutora/stagent/internal/daemon"
+	"github.com/obutora/stagent/internal/delegate"
 	"github.com/obutora/stagent/internal/follow"
 	"github.com/obutora/stagent/internal/holder"
 	"github.com/obutora/stagent/internal/hook"
@@ -44,6 +45,11 @@ const usage = `usage: stagent <command> [args]
                       entry point for harness hooks (reads the payload on stdin)
   statusline claude   Claude Code's statusLine (integrate --statusline): runs the
                       statusLine you had and sends the limit windows to the daemon
+  delegate [flags] [--] <task…> | show <id> | list
+                      from a coding agent in a stagent session: ask the user to
+                      start another agent on <task> (ADR 0030), read a request
+  mcp                 MCP stdio server with delegate_task and delegation_status
+                      (integrate registers it with claude and codex)
   install             create the layout and manifest (after the binary is placed)
   integrate           plan or apply harness hooks, shell wrappers, login service,
                       Claude's statusLine relay,
@@ -102,6 +108,10 @@ func dispatch(args []string) int {
 		return hook.Main(rest)
 	case "statusline":
 		return statusline.Main(rest)
+	case "delegate":
+		return delegate.Main(rest)
+	case "mcp":
+		return delegate.MCPMain(rest)
 	case "install", "integrate", "uninstall", "doctor", "wsl-shutdown":
 		return install.Main(cmd, rest)
 	case "__env": // internal: environment probe run through the login shell

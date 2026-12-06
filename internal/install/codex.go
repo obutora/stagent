@@ -14,8 +14,9 @@ import (
 // Codex has no hooks.
 
 // PreToolUse and PostToolUse run only for its question tool
-// (questionMatchers).
-var codexEvents = []string{"SessionStart", "UserPromptSubmit", "Stop", "PermissionRequest", "PreToolUse", "PostToolUse"}
+// (questionMatchers). SubagentStart and SubagentStop tell its subagents
+// (since #2097).
+var codexEvents = []string{"SessionStart", "UserPromptSubmit", "Stop", "PermissionRequest", "PreToolUse", "PostToolUse", "SubagentStart", "SubagentStop"}
 
 // codexHooks: Codex runs the hook command with the session's shell,
 // PowerShell on Windows.
@@ -50,11 +51,18 @@ func (codexIntegration) plan(e *env) ([]*Change, error) {
 	if c != nil {
 		out = append(out, c)
 	}
-	return out, nil
+	if !e.mcpServed() {
+		return out, nil
+	}
+	m, err := e.addChange(e.codexMCPTarget())
+	if m != nil {
+		out = append(out, m)
+	}
+	return out, err
 }
 
 func (codexIntegration) targets(e *env) []*target {
-	return []*target{e.codexHooksTarget(), e.codexConfigTarget("")}
+	return []*target{e.codexHooksTarget(), e.codexConfigTarget(""), e.codexMCPTarget()}
 }
 
 func (codexIntegration) report(e *env) HarnessReport {

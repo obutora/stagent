@@ -318,8 +318,8 @@ func (d *Daemon) taskRegister(p wire.TaskRegisterParams) (wire.TaskRegisterResul
 	}
 	t := &wire.Task{
 		ID: task.NewID(), Repo: repo, Kind: p.Kind, Number: p.Number, Name: p.Name, Title: p.Title, URL: p.URL,
-		Branch: p.Branch, Base: p.Base, Worktree: worktree, InPlace: p.InPlace,
-		CreatedAt: now.UTC().Truncate(time.Second), SessionID: p.SessionID, RelayID: p.RelayID,
+		Branch: p.Branch, Base: p.Base, BaseCommit: p.BaseCommit, Worktree: worktree, InPlace: p.InPlace,
+		CreatedAt: now.UTC().Truncate(time.Second), SessionID: p.SessionID, RelayID: p.RelayID, DelegatedBy: p.DelegatedBy,
 	}
 	d.tasks = append(d.tasks, t)
 	d.preparingLocked(t, now)

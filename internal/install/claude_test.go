@@ -75,7 +75,7 @@ func TestClaudeMergeKeepsForeignEntriesOrderAndFormatting(t *testing.T) {
 	writeFile(t, path, claudeSettingsBefore)
 
 	r := te.integrate(t, integrateOpts{apply: true, harness: []string{wire.HarnessClaude}})
-	if got := changeIDs(r.Changes); len(got) != 1 || got[0] != wire.HarnessClaude || r.Changes[0].Action != "modify" {
+	if got := changeIDs(r.Changes); len(got) != 2 || got[0] != wire.HarnessClaude || got[1] != claudeMCPID || r.Changes[0].Action != "modify" {
 		t.Fatalf("changes = %v", got)
 	}
 	out := readFile(t, path)
@@ -186,7 +186,7 @@ func TestClaudeUnmergeRemovesOnlyOurEntries(t *testing.T) {
 	writeFile(t, path, string(b))
 
 	r := te.integrate(t, integrateOpts{apply: true, remove: []string{wire.HarnessClaude}})
-	if len(r.Changes) != 1 || r.Changes[0].Action != "modify" {
+	if len(r.Changes) != 2 || r.Changes[0].ID != wire.HarnessClaude || r.Changes[0].Action != "modify" {
 		t.Fatalf("changes = %+v", r.Changes)
 	}
 	s := parseClaude(t, readFile(t, path))
@@ -233,7 +233,7 @@ func TestClaudeRemoveRestoresBackupWhenUntouched(t *testing.T) {
 		t.Fatalf("backup not recorded: %+v", rec)
 	}
 	r := te.integrate(t, integrateOpts{apply: true, remove: []string{wire.HarnessClaude}})
-	if len(r.Changes) != 1 || !strings.HasPrefix(r.Changes[0].Summary, "restore") {
+	if len(r.Changes) != 2 || !strings.HasPrefix(r.Changes[0].Summary, "restore") {
 		t.Fatalf("expected a restore, got %+v", r.Changes)
 	}
 	if got := readFile(t, path); got != orig {
@@ -249,7 +249,7 @@ func TestClaudeCreatedSettingsAreDeletedOnRemove(t *testing.T) {
 	te := newTestEnv(t, "linux")
 	path := te.claudeSettings()
 	r := te.integrate(t, integrateOpts{apply: true, harness: []string{wire.HarnessClaude}})
-	if len(r.Changes) != 1 || r.Changes[0].Action != "create" {
+	if len(r.Changes) != 2 || r.Changes[0].Action != "create" {
 		t.Fatalf("changes = %+v", r.Changes)
 	}
 	st, err := os.Stat(path)

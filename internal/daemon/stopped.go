@@ -273,6 +273,7 @@ func (d *Daemon) sessionChangedLocked(s *session) {
 	d.relayOfSessionLocked(s)
 	d.broadcastLocked(wire.NotifySessionUpdated, s.s)
 	d.relaysTouchedLocked(others)
+	d.delegationSessionLocked(s)
 }
 
 // noteAgentLocked records the agent of s, or marks its record ended when

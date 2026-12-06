@@ -11,7 +11,9 @@ import (
 	"github.com/obutora/stagent/internal/wire"
 )
 
-// Claude Code: <claude config dir>/projects/<project>/<uuid>.jsonl
+// Claude Code: <claude config dir>/projects/<project>/<uuid>.jsonl, the
+// subagents of a conversation in
+// <project>/<uuid>/subagents/agent-<agent id>.jsonl (claudeSidechain).
 
 var claudeFormat = format{
 	dir: func(root string) string { return root },
@@ -21,8 +23,19 @@ var claudeFormat = format{
 	named:  func(path, id string) bool { return filepath.Base(path) == id+".jsonl" },
 	scan:   scanClaude,
 	titler: func(*Index) func(*entry) string { return claudeEntryTitle },
-	parse:  perRecord(parseClaude),
+	parse:  perRecord(func(line []byte) []Entry { return parseClaude(line, false) }),
 }
+
+// claudeSidechain is the format name of a Claude Code subagent's
+// conversation, whose records are all sidechain records (read as the
+// conversation's own); never a harness of the index.
+const claudeSidechain = wire.HarnessClaude + "/subagent"
+
+var claudeSidechainFormat = func() format {
+	f := claudeFormat
+	f.parse = perRecord(func(line []byte) []Entry { return parseClaude(line, true) })
+	return f
+}()
 
 var claudeIDName = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\.jsonl$`)
 
@@ -107,6 +120,7 @@ type claudePart struct {
 	Name      string          `json:"name"`
 	Input     json.RawMessage `json:"input"`
 	ToolUseID string          `json:"tool_use_id"`
+	IsError   bool            `json:"is_error"`
 	// Content is a tool_result's: a string, or text and image blocks.
 	Content json.RawMessage `json:"content"`
 	Source  *claudeSource   `json:"source"`
@@ -143,13 +157,15 @@ var (
 	claudeBashInput   = regexp.MustCompile(`(?s)^<bash-input>(.*?)</bash-input>`)
 )
 
-func parseClaude(line []byte) []Entry {
+// parseClaude reads one record; sidechain: the record is of a subagent's
+// conversation (else sidechain records are left out).
+func parseClaude(line []byte, sidechain bool) []Entry {
 	// Cheap reject of the record types that never carry messages.
 	if !bytes.Contains(line, []byte(`"type":"user"`)) && !bytes.Contains(line, []byte(`"type":"assistant"`)) {
 		return nil
 	}
 	var r claudeRecord
-	if json.Unmarshal(line, &r) != nil || r.IsSidechain {
+	if json.Unmarshal(line, &r) != nil || r.IsSidechain && !sidechain {
 		return nil
 	}
 	t := parseTime(r.Timestamp)
@@ -157,6 +173,9 @@ func parseClaude(line []byte) []Entry {
 	case "user":
 		if r.IsCompactSummary {
 			return []Entry{{Role: RoleSystem, Text: "Conversation compacted", Time: t}}
+		}
+		if e, ok := claudeTaskNotification(r.Message.Content, t); ok {
+			return []Entry{e}
 		}
 		if r.IsMeta || (r.Origin != nil && r.Origin.Kind != "" && r.Origin.Kind != "human") {
 			return nil
@@ -189,6 +208,9 @@ func parseClaude(line []byte) []Entry {
 				}
 				text, images := claudeResultContent(p.Content)
 				out = append(out, toolOutput("", p.ToolUseID, text, images, t)...)
+				if e, ok := claudeSubagentResult(p, r.ToolUseResult, t); ok {
+					out = append(out, e)
+				}
 			}
 		}
 		return out
@@ -441,4 +463,62 @@ func allIn(xs, set []string) bool {
 		}
 	}
 	return true
+}
+
+// claudeSubagentResult reads the subagent of an Agent / Task call from its
+// tool_result: toolUseResult names it (agentId) — launched in the
+// background (isAsync, status async_launched) and running, else ended —
+// and an error result is a call that failed (stopped or interrupted),
+// whether or not it names it.
+func claudeSubagentResult(p claudePart, raw json.RawMessage, t int64) (Entry, bool) {
+	var r struct {
+		AgentID     string `json:"agentId"`
+		Description string `json:"description"`
+		IsAsync     bool   `json:"isAsync"`
+		Status      string `json:"status"`
+	}
+	if raw = bytes.TrimSpace(raw); len(raw) > 0 && raw[0] == '{' {
+		_ = json.Unmarshal(raw, &r)
+	}
+	status := wire.SubagentCompleted
+	switch {
+	case p.IsError:
+		status = wire.SubagentFailed
+	case r.AgentID == "":
+		return Entry{}, false
+	case r.IsAsync || r.Status == "async_launched":
+		status = wire.SubagentRunning
+	}
+	return subagentEvent(p.ToolUseID, r.AgentID, r.Description, status, t), true
+}
+
+var (
+	claudeNotifyTaskID = regexp.MustCompile(`<task-id>([^<]*)</task-id>`)
+	claudeNotifyCallID = regexp.MustCompile(`<tool-use-id>([^<]*)</tool-use-id>`)
+	claudeNotifyStatus = regexp.MustCompile(`<status>([^<]*)</status>`)
+)
+
+// claudeTaskNotification reads the <task-notification> user record Claude
+// Code writes each time a background task stops: a subagent's (task-id
+// its agentId, tool-use-id the call that started it) or a background
+// shell's (whose call starts no subagent; the reader ignores it). Status
+// completed is a subagent that ended its work; any other (failed, killed,
+// …) one that did not.
+func claudeTaskNotification(content json.RawMessage, t int64) (Entry, bool) {
+	s, ok := jsonString(content)
+	if !ok || !strings.HasPrefix(strings.TrimSpace(s), "<task-notification>") {
+		return Entry{}, false
+	}
+	id, call, status := claudeNotifyTaskID.FindStringSubmatch(s), claudeNotifyCallID.FindStringSubmatch(s), claudeNotifyStatus.FindStringSubmatch(s)
+	if id == nil || status == nil {
+		return Entry{}, false
+	}
+	e := subagentEvent("", strings.TrimSpace(id[1]), "", wire.SubagentFailed, t)
+	if call != nil {
+		e.CallID = strings.TrimSpace(call[1])
+	}
+	if strings.TrimSpace(status[1]) == "completed" {
+		e.Sub.Status = wire.SubagentCompleted
+	}
+	return e, true
 }

@@ -18,7 +18,7 @@ import (
 // guardAs is a guard that sees every connection come from a process named
 // name (whose parent is pid 1).
 func guardAs(name string) *harness.Guard {
-	return &harness.Guard{
+	return &harness.Guard{Lineage: harness.Lineage{
 		PeerPID: func(net.Conn) (int, error) { return 42, nil },
 		Table: harness.Table{
 			Process: func(pid int) (ptable.Proc, bool) {
@@ -29,7 +29,7 @@ func guardAs(name string) *harness.Guard {
 			},
 			Argv: func(int) ([]string, error) { return nil, os.ErrPermission },
 		},
-	}
+	}}
 }
 
 func errCode(err error) string {
@@ -43,8 +43,8 @@ func errCode(err error) string {
 // may report hooks and read (schedules and their runs, a schedule's
 // preview included), but not change settings, presence or notifications,
 // create, update, remove, pause, resume or run a schedule now, remove,
-// claim or unclaim a stopped agent, end or name a session, nor stop the
-// daemon.
+// claim or unclaim a stopped agent, end or name a session, book or cancel
+// its resume at reset, nor stop the daemon.
 func TestAgentRefusedMethods(t *testing.T) {
 	e := startDaemon(t, fastConfig(), Options{Guard: guardAs("claude")})
 	c, _ := e.client()
@@ -75,6 +75,8 @@ func TestAgentRefusedMethods(t *testing.T) {
 		{wire.MethodStoppedUnclaim, wire.StoppedClaimParams{ID: "0123456789abcdef", SessionID: "fedcba9876543210"}},
 		{wire.MethodSessionEnd, wire.SessionEndParams{ID: "0123456789abcdef", Signal: wire.SignalHangup}},
 		{wire.MethodSessionSetNickname, wire.SessionNicknameParams{ID: "0123456789abcdef", Nickname: "x"}},
+		{wire.MethodSessionResumeAt, wire.ResumeAtParams{ID: "0123456789abcdef"}},
+		{wire.MethodSessionResumeCancel, wire.SessionRef{ID: "0123456789abcdef"}},
 	} {
 		if err := do(m.method, m.params); errCode(err) != wire.ErrAgentRefused {
 			t.Errorf("%s from an agent: %v, want %s", m.method, err, wire.ErrAgentRefused)
@@ -123,7 +125,7 @@ func TestNonAgentMaySetConfig(t *testing.T) {
 // it was made.
 func TestAgentRefusedAfterAgentExits(t *testing.T) {
 	var agentGone atomic.Bool
-	guard := &harness.Guard{
+	guard := &harness.Guard{Lineage: harness.Lineage{
 		PeerPID: func(net.Conn) (int, error) { return 42, nil },
 		Table: harness.Table{
 			Process: func(pid int) (ptable.Proc, bool) {
@@ -141,7 +143,7 @@ func TestAgentRefusedAfterAgentExits(t *testing.T) {
 			},
 			Argv: func(int) ([]string, error) { return nil, os.ErrPermission },
 		},
-	}
+	}}
 	e := startDaemon(t, fastConfig(), Options{Guard: guard})
 	c, _ := e.client()
 	call(t, c, wire.MethodPing, nil, nil)

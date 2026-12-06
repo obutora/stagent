@@ -176,7 +176,7 @@ func TestTableAgentTooDeep(t *testing.T) {
 	if h, err := f.table().Agent(pid); err != errTooDeep {
 		t.Fatalf("Agent = %q, %v; want %v", h, err, errTooDeep)
 	}
-	g := &Guard{PeerPID: func(net.Conn) (int, error) { return pid, nil }, Table: f.table()}
+	g := &Guard{Lineage: Lineage{PeerPID: func(net.Conn) (int, error) { return pid, nil }, Table: f.table()}}
 	if err := g.Check(nil); err == nil || err.Code != wire.ErrAgentRefused {
 		t.Fatalf("Check = %v; want %s", err, wire.ErrAgentRefused)
 	}
@@ -197,7 +197,7 @@ func TestGuardCheck(t *testing.T) {
 		{"pid unknown", conn(0, nil), true},
 		{"peer credentials unreadable", conn(-1, errors.New("boom")), true},
 	} {
-		g := &Guard{PeerPID: c.peer, Table: host().table()}
+		g := &Guard{Lineage: Lineage{PeerPID: c.peer, Table: host().table()}}
 		err := g.Check(nil)
 		if (err != nil) != c.refused {
 			t.Errorf("%s: Check = %v, refused want %v", c.name, err, c.refused)
@@ -225,7 +225,7 @@ func TestGuardCheckSandboxed(t *testing.T) {
 		{"sshd descendant", 12, inSandbox, false},
 		{"sandboxed orphan, sandbox_check unavailable", 70, nil, false},
 	} {
-		g := &Guard{Table: f.table(), Sandboxed: c.sandboxed}
+		g := &Guard{Lineage: Lineage{Table: f.table()}, Sandboxed: c.sandboxed}
 		err := g.CheckPID(c.pid)
 		if (err != nil) != c.refused {
 			t.Errorf("%s: CheckPID = %v, refused want %v", c.name, err, c.refused)

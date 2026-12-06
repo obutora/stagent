@@ -41,6 +41,24 @@ type Page struct {
 // only what the page needs. A record's messages are never split across
 // pages, so a page may exceed limit by the few messages of its first record.
 func ReadPage(path, harness string, before int64, limit int) (Page, error) {
+	return readPage(path, harness, before, limit, nil)
+}
+
+// observer receives the entries of each record a reader parses and the
+// record's offset, in the order read (backwards for a page).
+type observer func(es []Entry, at int64)
+
+// parseObserved is the messages of one record of harness at offset at, its
+// entries handed to obs (nil: none).
+func parseObserved(harness string, line []byte, asked askedFunc, obs observer, at int64) []wire.Message {
+	es := parseEntries(harness, line, asked)
+	if obs != nil && len(es) > 0 {
+		obs(es, at)
+	}
+	return messages(es)
+}
+
+func readPage(path, harness string, before int64, limit int, obs observer) (Page, error) {
 	if limit <= 0 {
 		limit = DefaultLimit
 	}
@@ -77,7 +95,7 @@ func ReadPage(path, harness string, before int64, limit int) (Page, error) {
 		}
 		cursor = start
 		lk.start = start
-		if msgs := parseLine(harness, line, asked); len(msgs) > 0 {
+		if msgs := parseObserved(harness, line, asked, obs, start); len(msgs) > 0 {
 			newestFirst = append(newestFirst, msgs)
 			count += len(msgs)
 		}
@@ -98,6 +116,10 @@ func ReadPage(path, harness string, before int64, limit int) (Page, error) {
 // left for the next call. If the file shrank (rewritten), reading restarts
 // at its current end without replaying it.
 func ReadFrom(path, harness string, offset int64) ([]wire.Message, int64, error) {
+	return readFrom(path, harness, offset, nil)
+}
+
+func readFrom(path, harness string, offset int64, obs observer) ([]wire.Message, int64, error) {
 	f, err := os.Open(path)
 	if err != nil {
 		return nil, offset, err
@@ -129,7 +151,7 @@ func ReadFrom(path, harness string, offset int64) ([]wire.Message, int64, error)
 			break
 		}
 		lk.start = offset + int64(consumed)
-		out = append(out, parseLine(harness, buf[consumed:consumed+i], asked)...)
+		out = append(out, parseObserved(harness, buf[consumed:consumed+i], asked, obs, lk.start)...)
 		consumed += i + 1
 	}
 	rest := buf[consumed:]
@@ -141,7 +163,7 @@ func ReadFrom(path, harness string, offset int64) ([]wire.Message, int64, error)
 	case offset+n == size && len(rest) > 0 && json.Valid(bytes.TrimSpace(rest)):
 		// Final record without a newline yet but complete.
 		lk.start = offset + int64(consumed)
-		out = append(out, parseLine(harness, rest, asked)...)
+		out = append(out, parseObserved(harness, rest, asked, obs, lk.start)...)
 		consumed = len(buf)
 	}
 	return out, offset + int64(consumed), nil

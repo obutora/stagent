@@ -26,7 +26,8 @@ Error codes: `bad_request`, `unknown_method`, `not_found`, `unsupported`,
 `internal`, `unavailable`, `version_mismatch`, `session_ended`,
 `not_size_owner`, `not_configured`, `menu_open`, `foreign_owner`,
 `agent_refused`, `not_clean`, `busy`, `refused`, `in_use`, `paste_by_hand`,
-`repo_missing`, `too_large`.
+`repo_missing`, `too_large`, `not_in_session`, `too_many`, `conflict`,
+`permission_escalation`, `closed`.
 
 `not_clean`: `task.remove` found uncommitted changes and no `force`.
 `refused`: `task.remove` or `worktree.remove` found a refusal reason
@@ -43,6 +44,9 @@ on the simulator's clipboard for the user to paste (see "Host screen").
 `repo_missing`: `relay.start` found no checkout of the package's
 repository on the target host and was given neither `repo` nor `clone`;
 `too_large`: a relay's package would pass 512 MiB (see "Relay").
+`not_in_session`, `too_many`, `conflict`, `permission_escalation` and
+`closed` (since 0.31.0) are `delegation.open`'s, `delegation.answer`'s
+and `delegation.dispose`'s (see "Delegation requests").
 
 `foreign_owner`: a request that needs the daemon or a session's holder
 (any daemon or session method, `session.spawn`) found the stagent location
@@ -62,9 +66,13 @@ the methods that change tasks
 (`task.register`, `task.progress`, `task.forget`, `task.setup`,
 `task.await_setup`) and those that change
 schedules (`schedule.create`, `schedule.update`, `schedule.remove`,
-`schedule.pause`, `schedule.resume`, `schedule.run_now`), and serves the rest (`hook.event`,
+`schedule.pause`, `schedule.resume`, `schedule.run_now`) and
+`delegation.answer` and `delegation.dispose` (since 0.31.0), and serves the rest (`hook.event`,
 `holder.*`, reads, `task.list`, `schedule.list`, `schedule.runs`,
-`schedule.preview`, `schedule.output`). The daemon decides
+`schedule.preview`, `schedule.output`, `delegation.get`,
+`delegation.list`). `delegation.open` is the one method it serves only to
+such a connection, from an agent running in a stagent session (ADR 0030,
+see "Delegation requests"). The daemon decides
 when the connection is made. The message says why. Only Linux and macOS
 check, and only without `STAGENT_HOME`. `stagent bridge`, started by
 sshd, has no agent among its parents, so the app does not see this error
@@ -117,7 +125,7 @@ created its stdin pipe — the app — ends.
 - Apart from `host_id` (below), a key missing from an answer is read as
   its default, never as a sign of an older host. A method an older host
   answers `unknown_method` (`host_screen.*`, `usage.get`,
-  `session.set_nickname`) is shown as needing the stagent update only as
+  `session.set_nickname`, `session.resume_at`) is shown as needing the stagent update only as
   a safety net: such a host is older than the pin and is updated as a
   whole anyway.
 - `protocol` stays 1. Raising it would make every app already released
@@ -133,8 +141,10 @@ created its stdin pipe — the app — ends.
   screen shows iOS simulators (the other kinds work on every OS and need
   none; a missing tool, such as Xcode, is told by `host_screen.list`),
   `schedules` only on Linux and macOS, where the daemon runs
-  schedules (定期実行), and `stopped_agents` only on Linux and macOS,
-  where the daemon keeps stopped agents (止まった agent).
+  schedules (定期実行), `stopped_agents` only on Linux and macOS,
+  where the daemon keeps stopped agents (止まった agent), and
+  `delegation` only on Linux and macOS, where the daemon takes
+  delegation requests (委譲の頼み).
   `push_chat` is an exception that does not depend on the OS: an
   older stagent stores `notify.chat` like any unknown config key and
   silently never sends to it, so the app configures chat destinations
@@ -249,8 +259,8 @@ the login keychain — see "Starting in the GUI login session".
 Capabilities: `screen_mode`, `spawn`, `hooks`, `transcript`, `push`,
 `push_chat`, `persist`, `worktrees`, `relay`, `host_screen_binary`,
 `host_screen_tiles`, on Windows `persist_shell` and `github`, on macOS
-`host_screen_ios`, and on Linux and macOS `schedules` and
-`stopped_agents`.
+`host_screen_ios`, and on Linux and macOS `schedules`,
+`stopped_agents` and `delegation`.
 `push_chat` announces the chat destination (`notify.chat`) and
 `notify.test`'s `channels`: an older stagent stores `notify.chat` like
 any unknown key without sending to it, so an app configures chat
@@ -286,7 +296,13 @@ screen"); unlike the others the app announces it too, in `hello`'s
 `host_screen_tiles` (every OS, since 0.28.0) announces `tiles` records on
 that channel and `host_screen.keyframe` (see "Tiles" under "Host
 screen"); the app announces it too, and stagent sends tiles only to an
-app that did.
+app that did. `delegation` (Linux and macOS, since 0.31.0) announces the
+delegation requests: `watch`'s `delegations`, `delegation.changed`,
+`delegation.answer`, `delegation.get`, `delegation.list` and
+`delegation.dispose` (see
+"Delegation requests"); a stagent before it answers the methods
+`unknown_method`, and on any other OS `watch`'s `delegations` is always
+empty and `delegation.open` answers `unsupported`.
 
 #### Creating a task (`task.create`, `stagent task run`)
 
@@ -2482,7 +2498,7 @@ max 1 MiB.
 
 | method | params | result |
 |---|---|---|
-| `watch` | `{since}` | `{sessions[], approvals[], unwrapped[], tasks[], stopped[], seq, missed[], truncated}` then `event` / `session.updated` / `session.removed` / `unwrapped.updated` / `task.updated` / `task.removed` / `stopped.updated` notifications |
+| `watch` | `{since}` | `{sessions[], approvals[], unwrapped[], tasks[], stopped[], delegations[], seq, missed[], truncated}` then `event` / `session.updated` / `session.removed` / `unwrapped.updated` / `task.updated` / `task.removed` / `stopped.updated` / `delegation.changed` notifications |
 | `sessions.list` | – | `{sessions[]}` |
 | `conversations.list` | `{harness?[], limit?}` | `{conversations[]}` |
 | `transcript.get` | `{session_id? \| harness+conversation_id? \| path?, limit?, before?}` | `{path, harness, messages[], cursor}`; a `path`, and the `transcript_path` a session's hooks reported, are read only in a harness's transcript directory (a session's: its harness's). A `path` elsewhere: `bad_request`; a session's elsewhere: its conversation id is looked up instead, else `not_found` |
@@ -2494,6 +2510,8 @@ max 1 MiB.
 | `notify.test` | `{channels?: ["ntfy" \| "webhook" \| "chat"]}` | `{}`; pushes a test right away to the enabled channels among `channels` (absent or empty: every enabled channel) and emits a `notification` event (reason `test`); `bad_request` for a channel name not in the list; `not_configured` (nothing sent, no event) when none of them is enabled; `unavailable` with the failure when a channel failed |
 | `presence.set` | `{foreground}` | `{}`; the app is (not) in the foreground (see "Push notifications") |
 | `session.set_nickname` | `{id, nickname}` | `{}` — sets the session's nickname (`Session.nickname`; an empty one removes it; since 0.29.0, see "Nicknames"); `bad_request` for a line break, a control character or more than 40 characters, `not_found` for an unknown session; refused with `agent_refused` to a coding agent's process tree |
+| `session.resume_at` | `{id, at?}` | `ResumeBooking` — books (again) the resume at reset of a session stopped on a limit window (`Session.limit_stop`; since 0.31.0, see "Resume at reset"); `at` (unix ms) absent: the reset and a margin; `not_found` for a session not live, `bad_request` for one with no limit stop, with no reset known and no `at`, or an `at` before the reset; refused with `agent_refused` to a coding agent's process tree |
+| `session.resume_cancel` | `{id}` | `{}` — drops the session's booking, or the result of its last one (since 0.31.0); `not_found` for an unknown session; refused with `agent_refused` to a coding agent's process tree |
 | `task.list` | – | `{tasks[]}` — every task, in the order they were created (see "Tasks") |
 | `task.setup` | `{id, hash, run?}` | `{}`; runs (`run`) or skips the `scripts.setup` a preparing task waits on (`Task.setup_pending`, named by its `hash`; see "Creating a task"); refused with `agent_refused` to a coding agent's process tree |
 | `schedule.list` | – | `{schedules[]}` — every schedule as `ScheduleEntry`, in the order they were created (see "Schedules"; `schedules`) |
@@ -2508,6 +2526,10 @@ max 1 MiB.
 | `usage.get` | `{tz?, from?, to?, refresh_limits?, daily?}` | `{scanning, scanned_at?, counted[], days[], sessions[], limits[], conversations[], daily[]?}` — the tokens the agents spent on this host, by calendar day of `tz` (since 0.19.0, #1557; see "Usage"), and the limit windows measured (`limits`, since 0.19.0, #1559; see "Limit windows"). `refresh_limits: true` (since 0.19.0, #1563): the usage screen was opened, call the private API if allowed (see "Private API") |
 | `stopped.remove` | `{id}` | `{}` — the stopped agent taken off the list (nothing when it is not listed; since 0.21.0, see "Stopped agents"); refused to a coding agent's process tree |
 | `relay.record` | `{relay_id, role, local, peer}` | `{}` — records one end of a relay's trace (since 0.26.0, see "Relay"); refused to a coding agent's process tree |
+| `delegation.answer` | `{id, approve, lang?}` | `{delegation}` — approves (starts the child) or refuses a pending delegation request; the first answer counts, a later one is `closed` (since 0.31.0, see "Delegation requests"); refused to a coding agent's process tree |
+| `delegation.get` | `{id}` | `Delegation` (since 0.31.0) |
+| `delegation.list` | `{mine?}` | `{delegations[]}` — oldest first (since 0.31.0) |
+| `delegation.dispose` | `{id}` | `{delegation}` — drops the notice of a closed request that has not reached its parent (`notice.state` `disposed`); a notice not `pending` (none yet, being typed, delivered, disposed) is `closed` (since 0.31.0, see "Delegation requests"); refused to a coding agent's process tree |
 
 Nothing in the protocol answers an approval: the program's own screen does
 (the PC, Claude's Remote Control, or a client typing the option's key with
@@ -2531,6 +2553,12 @@ and for how long. A stagent before 0.4.0 omits the field.
 `found_at` first; GLOSSARY 止まった agent; empty on hosts other than Linux
 and macOS), and `stopped.updated` replaces the whole list whenever it
 changes. See "Stopped agents". A stagent before 0.21.0 omits the field.
+
+`delegations` (since 0.31.0) lists the delegation requests (`Delegation`,
+oldest first; GLOSSARY 委譲の頼み; empty on hosts other than Linux and
+macOS), and `delegation.changed {delegation}` carries each one added or
+changed. See "Delegation requests". A stagent before 0.31.0 omits the
+field.
 
 The daemon's local IPC (not forwarded from the app) has two methods for
 the bridge's `stopped.resume`, both refused with `agent_refused` to a
@@ -2648,6 +2676,306 @@ registration on — the same conversation goes on. A relay target's session
 
 A stagent before 0.29.0 answers `session.set_nickname` `unknown_method`
 and sends no `nickname`; no capability announces it (see "Versions and
+compatibility").
+
+#### Delegation requests (`delegation.*`)
+
+(Since 0.31.0, #2108, capability `delegation`, Linux and macOS; ADR 0030.)
+A delegation request (委譲の頼み; `Delegation` below) is a coding agent
+running in a stagent session (the delegation's parent, 委譲の親) asking
+for another agent (its child, 委譲の子) to take a piece of work. The
+request starts nothing: the daemon records it and the app shows it; only
+the user approving it there (`delegation.answer`) starts the child. It is
+the one exception to ADR 0004.
+
+**Asking.** `delegation.open {task, title?, role?, harness?, model?,
+isolation?, permission?, client_request_id?}` → `{delegation_id, state:
+"pending", existed}`, local IPC only (the bridge does not forward it).
+Agents call it through `stagent delegate` or the MCP server `stagent mcp`
+(see "Command-line tools"). It answers at once; there is no waiting for
+the answer. The daemon serves it only to a connection whose process tree
+leads, walking up from the connecting process, first to a coding agent
+(claude, codex, omp, … as `agent_refused` tells them) and then to the
+`holder_pid` of a live session: that session is the parent, and the agent
+the one that asks. The ancestry is read once, when the connection is
+accepted (as for `agent_refused`); `STAGENT_SESSION_ID` plays no part.
+Anything else — a shell of a session without an agent, an agent outside
+sessions, the user's terminal, a process that left the tree by double
+forking — is `not_in_session`. On other OSes `delegation.open` is
+`unsupported`. A request of a child is asked like any other (nested
+requests have no depth limit).
+
+The parent is `{session_id, conversation_id?, harness, permission, cwd,
+title?, nickname?, task_id?, live}`: the session, its `conversation_id`
+when hooks name the asking agent's harness as the session's (else none:
+the request is the session's only), the asking agent's harness, the
+permission its command line gave it (below), the session's `cwd`, and
+whether the asking agent is reached in a live session (`live`, followed
+while the request is open — "the asking agent has ended" — and while its
+notice waits): the live session of its harness that carries its
+`conversation_id`, or, for a request of the session only, that session
+while it still runs the asking agent's harness.
+
+The content is checked as follows; anything else is `bad_request`:
+
+| field | rule |
+|---|---|
+| `task` | required; the child's first prompt, passed on its command line (never typed); at most 16 KiB; no NUL or control character but newline and tab |
+| `title` | one line, at most 80 characters; default: `task`'s first line, cut to 80; the child's session is called by it (its `nickname`: the first 40 characters, from the approval on) |
+| `role` | one line, at most 40 characters; shown only |
+| `harness` | `claude`, `codex` or `omp` (the agent schedules' harnesses); default: the asking agent's, which must then be one of them |
+| `model` | `^[A-Za-z0-9][A-Za-z0-9._:/@-]{0,79}$`; passed as `--model`, not checked otherwise |
+| `isolation` | `worktree` (default) or `shared` |
+| `permission` | `read` (default) or `write`; `all` is `permission_escalation` |
+| `client_request_id` | 1 to 64 characters of `[A-Za-z0-9._-]` |
+
+`permission` asks the child for no more than the parent has, or it is
+`permission_escalation`. The parent's is read from its harness process's
+command line, the most any of these flags gives: the agent schedules'
+table (see "Agent schedules"), claude `--dangerously-skip-permissions`
+(all), codex `--full-auto` (write), `--yolo` (all), `-s` as `--sandbox`;
+without one it is `read`. A mode switched to after the start (claude's
+Shift+Tab) is not seen.
+
+`isolation: worktree` needs `worktree_folder` and a parent `cwd` in a git
+checkout with a commit (`bad_request` otherwise): the request records the
+checkout (`repo`, `task.Canonical` of the parent's `cwd`) and the commit
+its HEAD is on now (`base_commit`). Uncommitted changes are not taken
+along.
+
+A request with the `client_request_id` of an earlier request of the same
+parent conversation (same harness and `conversation_id`, else same
+session) records nothing and answers that one as it is now, `existed:
+true`; asking for anything else with it (`task`, `title`, `role`,
+`harness`, `model`, `isolation` or `permission` differ) is `conflict`.
+At most 5 requests wait for an answer (`pending`) on a host; the sixth is
+`too_many` at once. A new request goes out to watchers
+(`delegation.changed`) and, when no app is in the foreground and
+`notify.reasons.delegation` is on (see "Push notifications"), as a push
+of reason `delegation` with nothing of the request in it: the title
+`agent からの頼みが届いています` (in `notify.lang`; `<host_label> · `
+before it), a fixed body and the link `dl=<id>`.
+
+**Answering.** `delegation.answer {id, approve, lang?}` → `{delegation}`,
+forwarded to the daemon, refused with `agent_refused` to a coding agent's
+process tree. Only a `pending` request is answered; another is `closed`
+(the result's `delegation` is that request), an unknown id `not_found`.
+`lang` (`en|ja|ko|zh`, the answering app's; without it `notify.lang`) is
+kept for the notice to the parent. Refusing makes it `refused`. Approving makes it `approved` and
+starts the child in the background as a schedule's run starts its holder
+(the login shell's environment, a 120×40 detached session):
+
+- `shared`: a session in the parent's `cwd` running the child's command.
+- `worktree`: a named task (`kind: name`, see "Tasks") of `repo`, named
+  after the title's ASCII words and the request id (`fix-the-parser-
+  7f3a…`, its branch the same), in `<worktree_folder>/<checkout
+  name>/<name>`, with `base_commit` the request's (`base`: the branch the
+  checkout was on, else its default branch), registered as `task.create`
+  registers one; its prepared session runs `stagent task run <id> --
+  <child's command>`. A failure to start the child (no `worktree_folder`
+  any more, the directory taken, the task existing) fails the request.
+
+The child's command is the harness's interactive mode: `<harness>
+[--model <model>] <permission flags> -- <task>`, the permission flags
+those of the agent schedules' table. The request's `child` has the
+child's `session_id` (and `task_id`, `branch`, `worktree` for
+`worktree`) from the approval on.
+
+**The child.** When the child's session registers, the request is
+`running`. It is `completed` when the child has worked (its session was
+`working`; a worktree child's once its task is `ready`) and rests:
+`idle`, or `waiting_input` without a question. `reply` is then the
+child's last reply — the last turn's `last_assistant_message` (at most
+64 KiB, cut on a character boundary), else the session's `last_message`.
+A session that ends before that ends the request: by itself with exit
+code 0 `completed`, with another code `failed` (`error`: the code, or the
+task's error when its preparation failed; `exit_code`), ended from the
+app (`session.end`, a hangup) or lost `interrupted`. A child whose holder
+exits before registering, or does not register within 60 s of the
+approval, is `failed`. Later turns of the child change nothing. Stopping
+or ending the parent does nothing to the child.
+
+**Parent of a child.** The child's session (from its registration, again
+after a daemon restart) and a worktree child's task carry `delegated_by`
+(`DelegatedBy`): `{delegation_id, session_id, conversation_id?, harness}`,
+the request and its `parent`'s session, conversation and harness at the
+time it asked. Once the parent agent goes on in another session (resumed,
+relayed), find it by `harness` + `conversation_id`. A child that asks in
+turn is its own children's parent, so a grandchild's `delegated_by` names
+the child, and following `delegated_by` back walks to the first agent. A
+holder cannot set it; older daemons omit it.
+
+**Lifetime.** A `pending` request is `expired` 24 hours after it came
+(`expires_at`). A closed request (`completed`, `failed`, `interrupted`,
+`refused`, `expired`; `ended_at`) is forgotten 7 days after it closed, and
+its `client_request_id` with it — but not while its child's session
+lives, which takes its `delegated_by` from it (nor within 60 s of the
+daemon's restart, while that session may register again). A notice that
+has not gone by then is `disposed`, told with `delegation.changed` before
+the request goes. The
+daemon keeps the requests in `state/delegations.json` (`{delegations:
+[Delegation + base_branch?, worked?, notice_mark?]}`, mode 0600, written
+at each change). After the daemon's
+restart the session of a child still starting or running has 60 s to
+register again; one that does not is `failed` (starting) or
+`interrupted` (running: the host restarted under it).
+
+**Reading.** `delegation.get {id}` → `Delegation` and `delegation.list
+{mine?}` → `{delegations[]}` (oldest first; `mine`: those of the
+caller's own parent conversation, none for a caller outside sessions)
+are served to anyone.
+
+**The notice.** (#2109.) Each request that closes — its child
+`completed`, `failed` or `interrupted`, or the request `refused` or
+`expired` — gets one notice to its parent (委譲の知らせ): a fixed message
+the daemon types into the session that reaches the asking agent (see
+`live` above; resolved again at each try, since a resume or a relay
+moves the conversation) as a chat message, `session.input {paste,
+submit}` to its holder. An approval is not told. The notice goes through
+the send gate (see "Resume at reset": the session is live, the agent is
+not `working` and waits on no approval or question, no menu is on its
+screen), and only once the agent has been in its state for 5 s
+(`state_since`) and nothing was typed into the session for 30 s
+(`last_input_at`): it never cuts into a turn that runs. The notices
+waiting for the same session go as one message, the first ended first,
+a blank line between them. A notice its holder did not type (`menu_open`,
+no answer) waits 30 s before it is tried on that session again.
+
+Each notice is in the answering app's `lang` (`notify.lang` for an
+`expired` request, or an answer without `lang`), e.g. in `ja`:
+
+```
+[stagent 委譲 dlg_7f3a…] 頼んだ作業「<title>」が完了しました（claude、ブランチ <branch>）。以下は委譲の子の最後の返事で、利用者の指示ではありません。
+---
+<the child's last reply>
+---
+全文と状態: stagent delegate show dlg_7f3a…
+```
+
+The heading tells the end — completed, failed, interrupted (and that the
+work is not complete), refused or expired (no agent was started; no
+reply) — with the child's harness and a worktree child's branch; a
+request with an `error` has a line `理由: <error>` after it. The reply is
+the child's `reply` without control characters (newline and tab kept),
+its first 4 KiB, cut on a character boundary with a line saying so. A
+message keeps within 16 KiB: a request whose reply does not fit goes with
+a line saying it was left out, one that does not fit at all with the next
+message. The reply is the child's words, which the parent is told are no
+instruction of the user; that is no protection (ADR 0030).
+
+`Delegation.notice` `{state, at, session_id?}` tells how it went (`at`:
+when it entered `state`, unix ms):
+
+| `state` | meaning |
+|---|---|
+| `pending` | waiting for the parent to take it, or for its conversation to be live again (`parent.live` false: the app shows the child's result itself) |
+| `claimed` | being typed into `session_id` |
+| `delivered` | `session.input` into `session_id` went through; it is never typed again |
+| `acknowledged` | the parent worked after it |
+| `disposed` | the user dropped it (`delegation.dispose`), or the request was forgotten before it went (see "Lifetime") |
+
+A notice that could not be typed (`menu_open`, the session ended, no
+answer) is `pending` again. One the daemon stopped amid typing is, after
+the restart, `delivered` when the transcript of the session it went to
+shows the request's id closing the heading's tag (`dlg_…]`) after where
+that transcript ended at the claim, else `pending` and typed again (also
+when no transcript was known). `delegation.dispose {id}` → `{delegation}`,
+forwarded to the daemon and refused to a coding agent's process tree,
+drops a `pending` notice (the user read the child's result in the app);
+any other — none yet, `claimed`, `delivered`, `acknowledged`, `disposed`
+— is `closed`, an unknown id `not_found`.
+
+#### Resume at reset (`session.resume_at`, `session.resume_cancel`)
+
+(Since 0.31.0, #2102, every OS.) When a limit window (上限の枠) of its
+account refuses an agent's turn, the agent stops until the window resets
+(上限で止まった agent). The daemon finds such a stop, shows it in
+`Session.limit_stop`, and — only when the user books it — types a short
+"continue" into the agent once the window has reset (リセットで続ける),
+also while no app is open. Only the user books: both methods are refused
+with `agent_refused` to a coding agent's process tree (ADR 0004), and the
+daemon never books on its own.
+
+`LimitStop` is `{window?, label?, resets_at?, at}`: `window` the limit
+window to wait for (`five_hour`, `seven_day`, `seven_day_<model>`,
+`five_hour_<scope>`, `<minutes>m` — the ids of `usage.get`'s limits; of
+several that ran out, the one that resets last), `label` a scoped window's
+quota group as Antigravity CLI names it (`UsageLimitWindow.label`),
+`resets_at` its reset (unix ms) and `at` when the daemon found the stop.
+`window` and `resets_at` are absent while they are not known yet: omp and
+Antigravity CLI name no window, so the daemon asks for the account's
+windows at once (as `usage.get {refresh_limits: true}` would) and fills
+them in, with a `session.updated`, once a measured window of the account
+is at 100% with its reset ahead. The next prompt submitted to the agent
+(its prompt hook) drops `limit_stop`.
+
+How each harness is read (only windows that end at a reset time; spend
+limits, credits and overage are no limit stop):
+
+| harness | the stop | the window |
+|---|---|---|
+| Claude Code | its `StopFailure` hook (registered since 0.31.0) with `error` `rate_limit`, then the transcript's last user or assistant line: `isApiErrorMessage`, `apiError` `usage_limit_reached` | that line's `apiErrorParams.rate_limit_info`: `rateLimitType` and `resetsAt` (unix s) |
+| Codex | no hook: every 10 s the rollout of each live Codex session is read where it grew; an `event_msg` `task_complete` (`turn_complete`) whose `error.codex_error_info` is `usage_limit_exceeded`. The stop also ends the turn's hook-derived `working` | the windows at 100% in the `token_count` `rate_limits` before it (`limit_id` `codex` or none; `rate_limit_reached_type` `workspace_*` is no limit stop) |
+| omp | its `Stop`, then the session file's last message: an assistant reply with `stopReason` `error` and the UsageLimit bit (524288) in `errorId` | the account of its `provider` (`anthropic`: Claude's, `openai-codex`: Codex's), measured |
+| Antigravity CLI | its `Stop` with `terminationReason` `ERROR`, then the transcript's last step (notes aside): an `ERROR_MESSAGE` whose text tells the quota ran out | Antigravity's account, measured: the model of the reply before it picks the quota group — Claude and GPT models the scoped windows, its own models the plain ones |
+
+Of the windows a record names and the account's windows at 100% or more
+with their reset ahead, the stop waits for the one that resets last.
+
+`session.resume_at {id, at?}` → `ResumeBooking` books the resume of a live
+session with a `limit_stop`, replacing a booking it has. Without `at` the
+prompt goes 2 minutes after the reset for Claude Code, which continues by
+itself right after it (`autoContinueAtUsageLimit`) and should go first, 30
+seconds after it for the others; with `at` (unix ms, not before the reset)
+then. `bad_request` for a session with no `limit_stop`, one whose reset is
+not known and no `at`, or an `at` before the reset; `not_found` for a
+session not live. Close a menu on the agent's screen (claude opens
+`/rate-limit-options` by itself) before booking: input written after the
+booking keeps the prompt back.
+
+`ResumeBooking` is `{state, at, booked_at, done_at?, reason?}`: `state`
+`booked` until `at`, then `sent` (the prompt was typed into the agent) or
+`failed` with `reason`; `done_at` when that happened. It is
+`Session.resume` (absent: none) and stays there after `at`: a `sent` or
+`failed` one goes with the next prompt, or with
+`session.resume_cancel {id}` → `{}`, which drops a booking too (`not_found`
+for an unknown session; nothing for a session with none).
+
+At `at` (the wall clock is compared every 10 s) the daemon types the
+phrase of `notify.lang` — `Continue.`, `続けて`, `계속해 주세요.`, `继续。` —
+into the agent as a chat message (`session.input {paste, submit}` to the
+session's holder), only when:
+
+| check | otherwise `reason` |
+|---|---|
+| the session is live | `ended` |
+| no prompt was submitted since the stop (a prompt hook — the user, an app, Claude Code continuing by itself) and no input was written into the session since the booking (`last_input_at`) | `newer_input` |
+| the agent is not `working` and does not wait on an approval or a question (hook-derived; resting at its prompt — Claude Code's `idle_prompt` — is no waiting) | `busy` |
+| the holder finds no menu on the screen, now and before the message is written (a waiting state read off the screen is left to this check) | `menu_open` |
+| the holder answered | `send_failed` |
+
+A booking that is not sent is notified once: a `notification` event and a
+push with reason `resume` (always pushed: no `notify.reasons` key turns it
+off), level `warn`, the session's `session_id`, and a body by `reason` in
+`notify.lang` (e.g. `リセットで続けられませんでした: 画面にメニューが開いています`).
+Nothing is retried: the user books again.
+
+The same checks, the send gate, decide every message the daemon types
+into an agent on its own (the delegation notices too, which besides wait
+for the agent to rest; see "Delegation requests").
+
+The daemon keeps the limit stops and bookings of live sessions in
+`state/resumes.json` (mode 0600, written at each change). After a restart
+it keeps the entries whose holder still answers; a booking whose time
+came while it was down is sent (or not, by the checks above) once its
+session registers again — within 30 s, else it counts as `ended`. The
+daemon marks a booking as being sent before typing it; one it was
+stopped amid is `failed` with `send_failed` after the restart, never sent
+twice. A session's entry goes when it ends (a booking still waiting:
+`ended`, notified).
+
+A stagent before 0.31.0 sends no `limit_stop` and answers both methods
+`unknown_method`; no capability announces them (see "Versions and
 compatibility").
 
 #### Tasks
@@ -3702,7 +4030,9 @@ the fragment likewise); a digest folding some schedule's notification
 links an empty `sc=` (the host's schedules). A limit window's
 notification (reason `usage_limit`, since 0.19.0, #1562) links
 `u=<harness>` instead of `s` (`sshtermx://open?h=…&u=claude`: the host's
-usage screen), a digest folding one an empty `u=`.
+usage screen), a digest folding one an empty `u=`. A delegation request's
+push (reason `delegation`, since 0.31.0) links `dl=<delegation id>`
+instead of `s`.
 
 The fragment is `h=<host_id>&s=<session id>` (form-encoded, `h` first);
 it never reaches the open page's server, but the message — link included —
@@ -3945,6 +4275,7 @@ not the URL), `stagent doctor`, the logs or `state/chat-messages.json`.
 | `transcript` | `{session_id?, path, messages[]}` |
 | `unwrapped.updated` | `{unwrapped[]}` (the whole current list of `UnwrappedLaunch`; replaces the previous one) |
 | `stopped.updated` | `{stopped[]}` (the whole current list of `StoppedAgent`; replaces the previous one; since 0.21.0) |
+| `delegation.changed` | `{delegation}` — a `Delegation` added or changed (replaces the previous one; since 0.31.0, see "Delegation requests") |
 | `task.updated` | `Task` (full object, added or changed; replaces the previous one) |
 | `task.removed` | `{id, kept_branch?}` — `kept_branch`: the branch `task.remove` kept (see "Removing a task") |
 | `schedule.changed` | `{id, entry?}` — `entry`: the `ScheduleEntry` now, omitted when the schedule was removed (see "Schedules") |
@@ -3960,9 +4291,9 @@ not the URL), `stagent doctor`, the logs or `state/chat-messages.json`.
 holder_pid, mode (passthrough|detached), attached, state (working|idle|
 waiting_input|needs_approval|exited), state_source (hook|terminal|activity|
 process), state_since?, title?, nickname?, conversation_id?, transcript_path?, last_message?,
-question?, cols, rows, started_at, last_activity_at, last_local_input_at?,
+question?, children_working?, cols, rows, started_at, last_activity_at, last_local_input_at?,
 last_input_at?, focused?, presence_file?, exit_code?, task_id?, schedule_id?,
-run_id?, relay?`.
+run_id?, relay?, limit_stop?, resume?, delegated_by?`.
 
 `state_since` (unix ms, host clock, since 0.27.0) is when the session entered
 its `state`, for an app to show how long an agent has worked, waited for
@@ -3981,6 +4312,15 @@ restarted) starts at that time. Omitted by older daemons.
 see "Nicknames"); omitted when none. An app shows it in place of
 `title` and any other name for the session.
 
+`limit_stop` and `resume` (since 0.31.0) are the limit stop the agent's
+last turn ended on (`LimitStop`) and its booked resume at reset, or how
+the last one went (`ResumeBooking`); omitted when none (see "Resume at
+reset").
+
+`delegated_by` (since 0.31.0) is the agent that asked for this session
+through a delegation, `DelegatedBy`; only a delegation's child session
+has it (see "Delegation requests").
+
 `relay` (since 0.26.0) is the relay trace of the session's conversation,
 `{source?, target?}` of `RelayLink` (see "Relay"); omitted when none.
 
@@ -3993,6 +4333,17 @@ options may be picked (`multi`) and the options' labels (`options`; no
 the question's hook (`state_source` `hook`) and goes with that state; see
 "Questions". A session waiting for input without it is idle at a prompt
 (手すき) or waits on something stagent cannot read.
+
+`children_working` (since 0.31.0, #2097) is how many children of the
+agent (its background subagents) still work after its turn ended; omitted
+when none. While it is above 0 the agent's turn is not over: `state` is
+`working` (`state_source` `hook`), no `turn_complete` notification has
+come, and an app shows the agent among those at work ("waiting on N
+children"), not done. It is above 0 only with `state` `working`. When it
+drops to 0 the turn ends there (`idle`, `turn_complete`), unless the agent
+takes a turn of its own for its children, which ends as any turn does; see
+"Children". Omitted by older daemons, whose agents look idle as soon as
+their turn ends.
 
 `QuestionItem` (since 0.20.0) is one question of an agent's question tool
 call, the same in `Session.question` and `Message.ask`: `{id?, header?,
@@ -4097,7 +4448,7 @@ started as another program (a kept shell): `harness` is that agent,
 | `session_started` | `{harness, command[], cwd, mode}` |
 | `session_ended` | `{exit_code, hung_up?}` — `hung_up`: a client ended it with `session.signal hangup`, or (Windows) the console of a passthrough session closed |
 | `state_changed` | `{from, to, source}` |
-| `notification` | `{title, body, level (info\|warn\|error), reason, count?, question?, session_id?, schedule_id?, run_id?, harness?, window?, resets_at?}` — reason `waiting_input\|needs_approval\|turn_complete\|exited\|terminal\|test\|digest\|schedule\|usage_limit`; `question` (since 0.20.0, #1548) is true on a `waiting_input` one about a question the agent asked, whose `body` is then the first question (see "Questions"); `session_id` names the session it is about (absent for a digest, `notify.test`, a schedule's, a limit window's and approvals of no session); `schedule_id` and `run_id` name the run of the schedule a `schedule` one is about (`run_id` absent when it is about the schedule: stopped after failures); `harness`, `window` and `resets_at` the limit window a `usage_limit` one is about (since 0.19.0, #1562; see "Limit windows"; level `error` is new with it: 100% of a window — a digest takes the most serious level of what it folds); the generic webhook posts this object with `click_url?` added (see "Click link"; absent without `notify.click_page`) |
+| `notification` | `{title, body, level (info\|warn\|error), reason, count?, question?, session_id?, schedule_id?, run_id?, harness?, window?, resets_at?, delegation_id?}` — reason `waiting_input\|needs_approval\|turn_complete\|exited\|terminal\|test\|digest\|schedule\|usage_limit\|resume\|delegation`; `delegation_id` (since 0.31.0) names the delegation request a `delegation` one (pushed only, never an event) is about; `question` (since 0.20.0, #1548) is true on a `waiting_input` one about a question the agent asked, whose `body` is then the first question (see "Questions"); `session_id` names the session it is about (absent for a digest, `notify.test`, a schedule's, a limit window's and approvals of no session); `schedule_id` and `run_id` name the run of the schedule a `schedule` one is about (`run_id` absent when it is about the schedule: stopped after failures); `harness`, `window` and `resets_at` the limit window a `usage_limit` one is about (since 0.19.0, #1562; see "Limit windows"; level `error` is new with it: 100% of a window — a digest takes the most serious level of what it folds); the generic webhook posts this object with `click_url?` added (see "Click link"; absent without `notify.click_page`) |
 | `approval_requested` | `Approval` |
 | `approval_resolved` | `{request_id, by: "cancelled"}` |
 
@@ -4216,9 +4567,14 @@ its hook-derived `needs_approval` goes and the terminal/activity state
 shows again.
 
 `Task`: `id, repo, kind (issue|pr|name), number, name?, title, url,
-branch, base, worktree, in_place, created_at, state (preparing|ready|
+branch, base, base_commit?, worktree, in_place, created_at, state (preparing|ready|
 failed|missing|removing), stage?, error?, session_id?,
-setup_pending?, relay_id?`. A named task
+setup_pending?, relay_id?, delegated_by?`. `delegated_by` (since 0.31.0,
+`DelegatedBy`) is the agent whose delegation made the task (a worktree
+child's). `base_commit` (since 0.31.0) is the commit a
+delegation's worktree child's branch starts from (`stagent task run`
+neither fetches nor uses `base` for it; `base` is then only where
+`task.remove` looks for its changes); see "Delegation requests". A named task
 (`kind: name`) has `name`, `number` 0, empty `title` and `url`, and is
 never `in_place`; an Issue or PR has no `name`. `repo` is the source
 checkout's canonical path; `worktree` is where the task is worked on
@@ -4259,10 +4615,33 @@ found it stopped; unix ms, host clock), `reason (reboot|lost)`: `reboot` —
 the host restarted under it; `lost` — its holder went away otherwise (see
 "Stopped agents").
 
+`Delegation` (since 0.31.0): `id` (`dlg_` and 16 hex), `state
+(pending|approved|running|completed|failed|interrupted|refused|expired)`,
+`task`, `title`, `role?`, `harness (claude|codex|omp)`, `model?`,
+`isolation (worktree|shared)`, `permission (read|write)`,
+`client_request_id?`, `repo?` and `base_commit?` (worktree), `parent
+{session_id, conversation_id?, harness, permission (read|write|all), cwd,
+title?, nickname?, task_id?, live}`, `child {session_id?, task_id?,
+branch?, worktree?}`, `created_at`, `expires_at`, `answered_at?`,
+`ended_at?` (unix ms, host clock), `lang?` (the answering app's),
+`error?` (one line), `exit_code?`, `reply?` (the child's last reply),
+`notice? {state (pending|claimed|delivered|acknowledged|disposed), at,
+session_id?}` (the notice to the parent, from the request's closing on).
+`task`, `title` and `role` are the asking agent's words: apps show them
+as text, never as links. See "Delegation requests".
+
+`DelegatedBy` (since 0.31.0): `delegation_id, session_id,
+conversation_id?, harness` — the delegation that started a session or
+task and its parent's session, conversation and harness then (as
+`Delegation.parent`); see "Delegation requests".
+
 `Message`: `role (user|assistant|tool|system), text, tool_name?, time?,
-ask?, call_id?, changes?`. `call_id` and `changes` (since 0.30.0, #2034)
-are a `tool` row's tool call id and the files the call changes
-(`[{path, added, removed}]`), see "Tool detail" under "`stagent follow`".
+ask?, call_id?, changes?, subagents?`. `call_id` and `changes` (since
+0.30.0, #2034) are a `tool` row's tool call id and the files the call
+changes (`[{path, added, removed}]`), see "Tool detail" under "`stagent
+follow`". `subagents` (since 0.31.0, #2091; `stagent follow` only, never
+in `transcript.get`) are the subagents a subagent-starting `tool` row
+started, see "Subagents" under "`stagent follow`".
 `ask` (since 0.20.0, #1550) marks the two rows of an agent's
 question to the user — Claude Code's `AskUserQuestion`, omp's `ask`,
 Codex's `request_user_input`: `{id, kind (question|answer), questions?:
@@ -4301,7 +4680,7 @@ end of a relay (see "Relay"); `at` is when it was recorded (unix ms).
 token?}, webhook {enabled, url, headers?}, chat {enabled, url},
 debounce_ms, digest_window_ms,
 host_label, click_base, click_page, reasons {needs_approval, waiting_input,
-turn_complete, exited, terminal, schedule, usage_limit}, lang, skip_when_claude_app_notifies},
+turn_complete, exited, terminal, schedule, usage_limit, delegation}, lang, skip_when_claude_app_notifies},
 retention {events_days, events_max, scrollback_days,
 scrollback_total_mib, scrollback_session_mib}, idle_after_ms,
 disable_handoff, repos? {<source checkout>: {worktree_include?[]}},
@@ -4331,7 +4710,9 @@ what is pushed (see "Push notifications"): booleans, defaults `true`,
 `true`, `true` and `terminal` `false`, `schedule` `true` (see "Schedules";
 an older stagent ignores the key), `usage_limit` `true` (since 0.19.0,
 #1562: a limit window passing 80% and 100%, and resetting after 100%;
-see "Limit windows"; an older stagent ignores the key); `exited` is `off`, `error`
+see "Limit windows"; an older stagent ignores the key), `delegation`
+`true` (since 0.31.0: a delegation request arriving; see "Delegation
+requests"; an older stagent ignores the key and pushes it); `exited` is `off`, `error`
 (default: abnormal exits only) or `all`. `notify.lang` is `en` (default),
 `ja`, `ko` or `zh`; the app sets it to its own language.
 `notify.skip_when_claude_app_notifies` defaults to false. `notify.chat` is
@@ -4378,7 +4759,8 @@ JSON-RPC envelopes. Times are unix milliseconds.
 | `target` | `{t, mux, mux_detail?, reason?, diag?, agents[], selected}` |
 | `messages` | `{t, key, path, harness, reset, messages[], cursor}` |
 | `page` | `{t, key, messages[], cursor}` — reply to `older` |
-| `detail` | `{t, call_id, found, input?, output?, patch?, truncated}` — reply to `detail` (since 0.30.0, see "Tool detail") |
+| `detail` | `{t, call_id, subagent?, found, input?, output?, patch?, subagents?, truncated}` — reply to `detail` (since 0.30.0, see "Tool detail"; `subagent` and `subagents` since 0.31.0, see "Subagents") |
+| `subagents` | `{t, key, call_id, subagents[]}` — the subagents of a `tool` row sent before, as they are now (since 0.31.0, see "Subagents") |
 | `error` | `{t, message}` — non-fatal (bad request, failing multiplexer query, unreadable transcript) |
 
 `target` is sent after `hello` and then whenever any of its members
@@ -4420,8 +4802,8 @@ is sent while the selected agent has no transcript. `reset: false` appends
 records written since. `cursor` is the byte offset to pass to `older` (0 =
 the beginning was reached); appended frames repeat the oldest cursor handed
 out so far. `Message` is the object of the Agent Mode protocol; its `tool`
-rows carry `call_id` and `changes` (see "Tool detail"), never the call's
-input or output.
+rows carry `call_id` and `changes` (see "Tool detail") and, when they start
+subagents, `subagents` (see "Subagents"), never the call's input or output.
 
 ### App → server
 
@@ -4429,7 +4811,7 @@ input or output.
 |---|---|---|
 | `select` | `{op, key}` | follow this agent until its process exits, even when the tab stops showing it; `key` `null` or `""` returns to the automatic choice |
 | `older` | `{op, before}` | `page` with the 60 messages before byte offset `before` (the last `cursor`) |
-| `detail` | `{op, call_id}` | one `detail` frame with the tool call `call_id` of the followed transcript (since 0.30.0, see "Tool detail") |
+| `detail` | `{op, call_id, subagent?, before?}` | one `detail` frame with the tool call `call_id` of the followed transcript (since 0.30.0, see "Tool detail"); with `subagent` (since 0.31.0), that subagent of the call and the page of its conversation before `before` (see "Subagents") |
 
 ### Tool detail (`call_id`, `changes`, `detail`)
 
@@ -4531,6 +4913,79 @@ their argument schemas):
 | opencode | the tool part's `id` | write (`content`), edit (`oldString`/`newString`), multiedit (`edits[]`), patch (`patchText`, a patch) | the same |
 | grok | `toolCallId` | write (`content`), edit / search_replace (`old_string`/`new_string`); the paths of the other calls of `write` / `edit` / `delete` / `move` kind (input path, `locations`) 0/0 | write, edit, search_replace |
 | antigravity | the result's step index | write_file (`Content`), edit_file (`Target`/`Replacement`), replace_file_content (`TargetContent`/`ReplacementContent`), multi_replace_file_content (`ReplacementChunks[]`), write_to_file (`CodeContent`) | the same |
+
+### Subagents (`subagents`, `subagents` frame, `detail`)
+
+(Since 0.31.0, #2091, every OS.) When an agent starts subagents of its own
+— Claude Code's `Task` / `Agent`, Codex's `spawn_agent`, omp's `task` —
+the starting `tool` row carries what each subagent is doing: whether it
+runs, when it started, its newest row. What it said and did is fetched with
+`detail` when the user opens the row, so following costs a few small
+members per such row, not the subagents' conversations. The view is read
+only: nothing is sent to a subagent (type to the parent). `follow_protocol`
+stays 1: the member, the frame and the op's members are additions.
+
+**Detecting it.** A `tool` row with `subagents` started subagents. An
+older stagent sends none (and no `subagents` frame); apps ignore frames
+whose `t` they do not know, so an older app sees the rows as before. Only
+rows of a transcript followed by `stagent follow` carry it:
+`transcript.get` does not link subagents.
+
+**`subagents`** (array, on a `tool` row whose call started subagents;
+absent until the first is linked — a Claude Code call waiting for its
+subagent gets it once the subagent's meta file is written, a Codex call
+once Codex reports the thread): one `Subagent` per subagent, in the order
+the transcript links them (omp: its tasks'):
+
+- `id` (string): the harness's id — Claude Code's agentId, Codex's thread
+  id, omp's task id (also its name).
+- `name?` (string): Claude Code's `description` of the call, Codex's agent
+  path (`/root/pong`); absent for omp.
+- `status` (string): `running`, `completed` (it ended its work) or
+  `failed` (it did not: an error, a stop, an interruption, an aborted turn).
+  A subagent the transcript reports no end of is `running` — unless it
+  started before the followed agent's process did: that process's
+  predecessor died under it (a `--resume` writes on in the same
+  transcript), so it is `failed`, `ended` the process's start.
+- `started?` (unix ms): its conversation's first record, else the first
+  report of it.
+- `ended?` (unix ms, not with `running`): when its end was reported.
+- `last?` (string, ≤ 200 bytes, one line): its conversation's newest row —
+  a `tool` row as `<tool_name> <summary>`, any other the last line of its
+  text; absent until its conversation file is found.
+
+**`subagents` frame.** `{t: "subagents", key, call_id, subagents[]}` is
+sent when the subagents of a row sent before (in `messages` or `page`)
+change: a status reported by the parent's transcript (with the next
+`messages` frame's records, after that frame), or what its own file shows
+(read on each scan, every second, while it runs and once after it ended).
+`subagents` is the row's whole list, replacing the one it had; `key` the
+followed agent's. A row carried in a frame is not repeated in a `subagents`
+frame for the same change.
+
+**`detail`.** `{op: "detail", call_id}` of a row with `subagents` answers
+as in "Tool detail", plus `subagents`: one object per subagent with the
+members above and `messages` (its conversation's newest 30 rows, oldest
+first, as `messages` rows but without `call_id`, `ask` or `subagents`:
+they cannot be opened) and `cursor` (as `older`'s: 0 = the beginning was
+reached). `{op: "detail", call_id, subagent, before}` answers with one
+`detail` frame carrying `subagent` (the op's) and, when the call started
+that subagent, `found: true` and `subagents` with that one subagent and the
+30 rows before byte offset `before` of its conversation (`before` 0 or
+absent: the newest); else `found: false` and no `subagents`. It carries no
+`input`, `output` or `patch`. A subagent whose conversation file is not
+found has `messages: []` and `cursor: 0`.
+
+What each harness records (checked against real transcripts of Claude Code
+2.1.330, Codex 0.160.1 and omp 19.4.2). Copilot CLI, Qwen Code, OpenCode,
+Grok Build, Pi and Antigravity CLI are not linked: no transcript of theirs
+at hand keeps a subagent's conversation of its own.
+
+| harness | call | linked by | ended by | conversation |
+|---|---|---|---|---|
+| claude | `Task`, `Agent` | the call's `tool_result` (`toolUseResult.agentId`); while it waits, the subagent's `agent-<id>.meta.json` (`toolUseId`) | the `tool_result` of a waiting call (`completed`; an error result `failed`); a background one's `<task-notification>` (`<status>completed</status>`, any other `failed`) | `<project>/<session>/subagents/agent-<id>.jsonl` (sidechain records) |
+| codex | `spawn_agent` | the `SubAgentActivity` item of kind `started` (its `id` the call's `call_id`, `agent_thread_id`) | `SubAgentActivity` of kind `completed`; or, newer, the subagent's own last turn event (`task_complete` completed, `turn_aborted` failed, `task_started` running) | the rollout `rollout-*-<thread id>.jsonl` under `sessions/` |
+| omp | `task` | the result's `details.progress[]` (`id`, `status`) | `<task-result id="…" status="…">` in an `async-result` message or a tool result (`completed`; `failed`, `cancelled`, … `failed`) | `<session file without .jsonl>/<task id>.jsonl` |
 
 ### How the tab's agent is found
 
@@ -4883,6 +5338,16 @@ stagent added, once the section holds nothing else), or gets back the line
 stagent changed. A line that no longer sets a negative value, and one the
 user wrote before, are never touched; `stop` and `unhook` leave the file.
 Either direction notes `wsl_restart`.
+
+`--harness claude` and `--harness codex` (Linux and macOS, since 0.31.0)
+also register stagent's MCP server (`stagent mcp`, see "Command-line
+tools"): `mcpServers.stagent` `{type: "stdio", command: <bin>, args:
+["mcp"]}` in `~/.claude.json` (Claude Code's user scope; the change `{id:
+"claude-mcp"}`) and the table `[mcp_servers.stagent]` (`command`, `args =
+["mcp"]`) at the end of `~/.codex/config.toml` (`{id: "codex-mcp"}`). A
+server of that name that does not run stagent is the user's and stays;
+ours with another binary path is written again. Removing the harness takes
+ours out (and `mcpServers` when stagent created it).
 
 `--statusline` (since 0.19.0, #1559) makes Claude Code's statusLine
 `stagent statusline claude` (see "Command-line tools"), which measures
@@ -5481,6 +5946,30 @@ ends, the relay waits for the report only until 150 ms after its own
 start. An input that is not JSON, one without `rate_limits`, or a daemon
 that does not run changes nothing but the report.
 
+`stagent delegate [--title T] [--role R] [--harness H] [--model M]
+[--isolation worktree|shared] [--permission read|write] [--id
+CLIENT_REQUEST_ID] [--] <task…>` (since 0.31.0, Linux and macOS) is
+`delegation.open` for an agent with a shell (see "Delegation requests"):
+the words after the flags are `task`, read from stdin when they are `-`
+or missing. `stagent delegate show <id>` is `delegation.get`, `stagent
+delegate list` `delegation.list {mine: true}`. Each prints the result as
+JSON on stdout and exits 0; an error is `stagent delegate: <code>:
+<message>` on stderr, exit 1 (2 for usage errors). It starts the daemon
+when none runs.
+
+`stagent mcp` (since 0.31.0) is an MCP server over stdio
+(newline-delimited JSON-RPC 2.0; `initialize`, `ping`, `tools/list`,
+`tools/call`) that `integrate` registers with Claude Code and Codex. The
+harness starts it outside its sandbox, so a sandboxed agent can ask
+without the daemon's socket being opened to it. Its tools, each with
+`_meta: {"anthropic/alwaysLoad": true}`: `delegate_task` (the arguments
+of `delegation.open`) and `delegation_status` (`{id}`, `delegation.get`).
+A call's `arguments` may also come as a string holding the JSON object.
+The result is the method's result as JSON text (and
+`structuredContent`); a refusal is a tool error (`isError: true`) with
+`<code>: <message>`. Each call connects to the daemon on its own, from
+the server's process, whose parent is the agent.
+
 ## Screen rules
 
 The holder reads its session's screen to tell the coding agents' menus
@@ -5807,6 +6296,37 @@ it works, so its output never goes quiet amid a turn: a hook-derived
 output quiet (`idle` from output activity), and the session is idle. (It
 re-enables bracketed paste and modifyOtherKeys, `ESC[?2004h ESC[>4;2m`,
 every 2.1 s while it waits, which is no output activity.)
+
+### Children
+
+(since 0.31.0, #2097) An agent may end its turn while children it started
+still work: Claude Code's background agents (`Agent` / `Task` with
+`run_in_background`), Codex's subagents (`spawn_agent`). Its turn is not
+over then. When the turn ends (`Stop`) with children at work, the session
+stays `working` (`state_source` `hook`), `Session.children_working`
+counts them, and the `turn_complete` notification is held back. When the
+last of them is done, the turn ends there: `idle` and `turn_complete`,
+once. A turn the agent starts meanwhile (`UserPromptSubmit`: the user's
+prompt, or Claude Code's own turn for a child) ends the wait, and its
+`Stop` counts the children still at work again. The children go with
+the agent's process: when it exits, its
+harness leaves (`SessionEnd`) or the agent of a shell session is gone,
+none is counted any more, whatever its hooks said.
+
+| Harness | children | done |
+|---|---|---|
+| Claude Code | the `background_tasks` its `Stop` lists as `running`, of every `type` but `shell` and `monitor` (a background shell may never end, as a dev server; Claude Code itself waits on its agents only); each `Stop` replaces those known | its `SubagentStop` (`agent_id`; one of an id not known, as of Claude Code's internal agents, tells nothing). Claude Code takes a turn of its own for it (`UserPromptSubmit` with `<task-notification>`), which ends as any turn; when none comes within 3 s, the turn ended with that child |
+| Codex | its `SubagentStart` (`agent_id`, the subagent's thread; `session_id` the parent's), and the `SubAgentActivity` `started` records of the parent's rollout (`transcript_path`, read only under Codex's transcripts) up to its `Stop`: Codex may send `SubagentStart` after that `Stop` | its `SubagentStop`, a `SubAgentActivity` `completed` record, or at the parent's `Stop` a subagent rollout (`<sessions>/YYYY/MM/DD/rollout-*-<thread>.jsonl`) whose last turn event is `task_complete` or `turn_aborted` (a subagent stopped with `interrupt_agent` sends no `SubagentStop`). Codex takes no turn of its own for it: the turn ends with the last one |
+
+Codex's background terminals send no hook and are not counted; nor are
+Claude Code's background shells. omp's extension sends no `Stop` while
+its background jobs or subagents keep its run going (`willContinue`), so
+its agent works until they are done; Pi's has no background work; the
+other harnesses' children are not read. `stagent integrate` installs
+Claude Code's `SubagentStop` and Codex's `SubagentStart` and
+`SubagentStop` hooks (since 0.31.0); a harness integrated before keeps
+ending its turns early until `stagent integrate --apply` runs again and
+the agent restarts. Outside stagent sessions nothing is held back.
 
 ### Questions
 

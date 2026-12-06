@@ -45,10 +45,10 @@ func TestIntegrateStatusLineKeepsTheOriginal(t *testing.T) {
 	writeFile(t, path, statusLineSettings)
 
 	plan := te.integrate(t, integrateOpts{harness: []string{wire.HarnessClaude}, statusLine: true})
-	if got := strings.Join(changeIDs(plan.Changes), ","); got != "claude,statusline" {
+	if got := strings.Join(changeIDs(plan.Changes), ","); got != "claude,claude-mcp,statusline" {
 		t.Fatalf("plan changes = %s", got)
 	}
-	sl := plan.Changes[1]
+	sl := plan.Changes[2]
 	if sl.Target != path || sl.Action != "modify" || !strings.Contains(sl.Diff, "statusline claude") || !strings.Contains(sl.Summary, "~/bin/my-status.sh") || readFile(t, path) != statusLineSettings {
 		t.Fatalf("plan: %+v", sl)
 	}
@@ -143,7 +143,7 @@ func TestIntegrateStatusLineReplacedByTheUser(t *testing.T) {
 }
 `
 	writeFile(t, path, replaced)
-	if r := te.integrate(t, integrateOpts{apply: true, harness: []string{wire.HarnessClaude}}); !strings.Contains(statusLineOf(t, path)["command"].(string), "new-status.sh") || len(r.Changes) != 1 {
+	if r := te.integrate(t, integrateOpts{apply: true, harness: []string{wire.HarnessClaude}}); !strings.Contains(statusLineOf(t, path)["command"].(string), "new-status.sh") || len(r.Changes) != 2 {
 		t.Fatalf("integrating hooks touched the statusLine: %v", statusLineOf(t, path))
 	}
 	te.reload()

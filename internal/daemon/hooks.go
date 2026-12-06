@@ -6,7 +6,7 @@ import (
 	"strings"
 
 	"github.com/obutora/stagent/internal/harness"
-	"github.com/obutora/stagent/internal/notify"
+	"github.com/obutora/stagent/internal/limitstop"
 	"github.com/obutora/stagent/internal/rpc"
 	"github.com/obutora/stagent/internal/transcript"
 	"github.com/obutora/stagent/internal/wire"
@@ -40,6 +40,18 @@ func (d *Daemon) hookEvent(cs *connState, id *int64, p wire.HookEventParams) (an
 	pl := parseHookPayload(p.Payload)
 	eff := classifyHook(p.Harness, p.Event, pl)
 	now := d.opts.Now().UnixMilli()
+	// A turn that may have ended on a limit window: its record tells
+	// (resume.go), read before the lock; so does a Codex agent's rollout
+	// of the children its turn ends with (codex.go).
+	var stop limitstop.Stop
+	stopped := false
+	if hookLimitStop(p.Harness, eff.event, pl) {
+		stop, stopped = d.readLimitStop(p.Harness, pl.TranscriptPath)
+	}
+	var cx codexChildren
+	if eff.turnComplete && daemonHarnesses[p.Harness].children == childrenTracked {
+		cx = d.readCodexChildren(p, pl)
+	}
 
 	d.mu.Lock()
 	s := d.hookSessionLocked(p, pl)
@@ -48,7 +60,10 @@ func (d *Daemon) hookEvent(cs *connState, id *int64, p wire.HookEventParams) (an
 		s.hookGen++
 		s.stopReplyIdle() // any hook of the session voids its idle_prompt
 		s.remoteControl = p.RemoteControl
-		changed = d.hookMetaLocked(s, p.Harness, pl)
+		// A child's hook tells nothing of the agent's conversation.
+		if !isChildHook(eff.event) {
+			changed = d.hookMetaLocked(s, p.Harness, pl)
+		}
 		// Any other hook tells that the latest check went by without
 		// its menu (the call ran, the turn moved on).
 		if !eff.permissionCheck {
@@ -77,6 +92,22 @@ func (d *Daemon) hookEvent(cs *connState, id *int64, p wire.HookEventParams) (an
 		label = sessionLabel(s.s.Harness, s.s.Cwd)
 	}
 	lang := d.eff.Notify.Lang
+
+	// A turn that ends with children at work waits on them (children.go).
+	waits := false
+	if s != nil {
+		switch {
+		case isChildHook(eff.event):
+			changed = d.childHookLocked(s, p.Harness, eff.event, pl) || changed
+		case eff.event == hookUserPromptSubmit:
+			s.track = s.track.turnStarted()
+		case eff.turnComplete:
+			if waits = s.turnEnd(p.Harness, pl, cx, now); waits {
+				eff.state = ""
+				changed = d.recomputeLocked(s, false) || changed
+			}
+		}
+	}
 
 	var ap *approval
 	switch {
@@ -118,6 +149,10 @@ func (d *Daemon) hookEvent(cs *connState, id *int64, p wire.HookEventParams) (an
 				changed = true
 			}
 			s.track = s.track.hookState(eff.state, now)
+			s.idlePromptAt = 0
+			if eff.event == hookNotification && pl.NotificationType == "idle_prompt" {
+				s.idlePromptAt = now // it rests at its prompt (sendgate.go)
+			}
 			changed = d.recomputeLocked(s, eff.state == wire.StateWorking) || changed
 		} else if eff.state == wire.StateWaitingInput {
 			// Outside stagent sessions: in-app only (notifyLocked).
@@ -125,7 +160,7 @@ func (d *Daemon) hookEvent(cs *connState, id *int64, p wire.HookEventParams) (an
 		}
 	case eff.clear:
 		if s != nil {
-			s.track = s.track.hookClear()
+			s.track = s.track.harnessLeft()
 			changed = d.recomputeLocked(s, false) || changed
 		}
 	}
@@ -140,9 +175,18 @@ func (d *Daemon) hookEvent(cs *connState, id *int64, p wire.HookEventParams) (an
 			if m := firstNonBlank(pl.LastAssistantMessage, pl.Message); m != "" {
 				s.s.LastMessage = clipLine(m, 120)
 				changed = true
+				d.delegationReplyLocked(s, m)
 			}
 		}
-		d.notifyLocked(s, wire.NotificationData{Title: label, Body: notify.Text(lang, notify.PhraseTurnComplete), Level: wire.LevelInfo, Reason: reasonTurnComplete}, nil)
+		if !waits {
+			d.notifyLocked(s, turnCompleteNotice(lang, label), nil)
+		}
+	}
+	if s != nil && eff.event == hookUserPromptSubmit {
+		d.limitPromptLocked(s, now)
+	}
+	if stopped && s != nil {
+		d.limitStoppedLocked(s, p.Harness, stop, now)
 	}
 	if changed && s != nil {
 		d.sessionChangedLocked(s)
@@ -235,6 +279,15 @@ type daemonHarness struct {
 	// the end of every reply of its model, also amid a turn; only one that
 	// comes alone counts (replyIdleLocked).
 	idleEveryReply bool
+	// children: how the agent's children (background subagents) are
+	// known (children.go); wakesForChildren: the agent takes a turn of
+	// its own when they are done.
+	children         childKind
+	wakesForChildren bool
+	// limitStop reads the turns its hooks end that stopped on a limit
+	// window (resume.go); nil: none are read from its hooks (Codex's
+	// rollouts are polled).
+	limitStop *limitStopReader
 }
 
 // daemonHarnesses has an entry for every harness of the registry.

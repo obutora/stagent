@@ -68,7 +68,7 @@ func TestCodexHooksAndFeatureFlagRoundTrip(t *testing.T) {
 	writeFile(t, te.codexConfig(), codexConfigBefore)
 
 	r := te.integrate(t, integrateOpts{apply: true, harness: []string{wire.HarnessCodex}})
-	if got := strings.Join(changeIDs(r.Changes), ","); got != "codex-hooks,codex-config" {
+	if got := strings.Join(changeIDs(r.Changes), ","); got != "codex-hooks,codex-config,codex-mcp" {
 		t.Fatalf("changes = %s", got)
 	}
 	if len(notesWith(r.Notes, noteCodexTrust)) != 1 {
@@ -104,7 +104,7 @@ func TestCodexHooksAndFeatureFlagRoundTrip(t *testing.T) {
 	}
 
 	cfg := readFile(t, te.codexConfig())
-	if want := codexConfigBefore + "\n[features]\nhooks = true\n"; cfg != want {
+	if want := codexConfigBefore + "\n[features]\nhooks = true\n" + codexMCPBlock(te); cfg != want {
 		t.Fatalf("config.toml:\n%s\nwant:\n%s", cfg, want)
 	}
 
@@ -206,11 +206,11 @@ func TestCodexInlineFeaturesFallsBackToNotify(t *testing.T) {
 	before := "features = { hooks = false }\n"
 	writeFile(t, te.codexConfig(), before)
 	r := te.integrate(t, integrateOpts{apply: true, harness: []string{wire.HarnessCodex}})
-	if got := strings.Join(changeIDs(r.Changes), ","); got != "codex-config" {
+	if got := strings.Join(changeIDs(r.Changes), ","); got != "codex-config,codex-mcp" {
 		t.Fatalf("changes = %s", got)
 	}
 	cfg := readFile(t, te.codexConfig())
-	if want := before + notifyLine(te.l.Bin) + "\n"; cfg != want {
+	if want := before + notifyLine(te.l.Bin) + "\n" + codexMCPBlock(te); cfg != want {
 		t.Fatalf("config.toml = %q want %q", cfg, want)
 	}
 	if exists(te.codexHooks()) {
@@ -224,10 +224,10 @@ func TestCodexNotifyFallbackNeverOverwritesUserNotify(t *testing.T) {
 	before := "model = \"o3\"\nnotify = [\"python3\", \"/home/u/notify.py\"]\n\n[tui]\nx = 1\n"
 	writeFile(t, te.codexConfig(), before)
 	r := te.integrate(t, integrateOpts{apply: true, harness: []string{wire.HarnessCodex}})
-	if len(r.Changes) != 0 {
-		t.Fatalf("changes = %v", changeIDs(r.Changes))
+	if got := strings.Join(changeIDs(r.Changes), ","); got != "codex-mcp" {
+		t.Fatalf("changes = %s", got)
 	}
-	if got := readFile(t, te.codexConfig()); got != before {
+	if got := readFile(t, te.codexConfig()); got != before+codexMCPBlock(te) {
 		t.Fatalf("user's config changed:\n%s", got)
 	}
 	if kept := notesWith(r.Notes, noteCodexNotifyKept); len(kept) != 1 || !strings.Contains(kept[0].Args["command"], "/home/u/notify.py") {
@@ -237,8 +237,8 @@ func TestCodexNotifyFallbackNeverOverwritesUserNotify(t *testing.T) {
 		t.Errorf("no notify fallback note: %+v", r.Notes)
 	}
 	// Removing Codex must not touch the user's notify either.
-	if r := te.integrate(t, integrateOpts{apply: true, remove: []string{wire.HarnessCodex}}); len(r.Changes) != 0 {
-		t.Fatalf("remove changed %v", changeIDs(r.Changes))
+	if r := te.integrate(t, integrateOpts{apply: true, remove: []string{wire.HarnessCodex}}); readFile(t, te.codexConfig()) != before {
+		t.Fatalf("remove changed %v:\n%s", changeIDs(r.Changes), readFile(t, te.codexConfig()))
 	}
 }
 
@@ -248,12 +248,12 @@ func TestCodexNotifyFallbackAddsAndRemovesOurLine(t *testing.T) {
 	before := "model = \"o3\"\n\n[tui]\nx = 1\n"
 	writeFile(t, te.codexConfig(), before)
 	te.integrate(t, integrateOpts{apply: true, harness: []string{wire.HarnessCodex}})
-	want := "model = \"o3\"\n" + notifyLine(te.l.Bin) + "\n\n[tui]\nx = 1\n"
+	want := "model = \"o3\"\n" + notifyLine(te.l.Bin) + "\n\n[tui]\nx = 1\n" + codexMCPBlock(te)
 	if got := readFile(t, te.codexConfig()); got != want {
 		t.Fatalf("config.toml = %q want %q", got, want)
 	}
-	// The user appends something, so removal is element-wise, not a restore.
-	writeFile(t, te.codexConfig(), want+"y = 2\n")
+	// The user adds something, so removal is element-wise, not a restore.
+	writeFile(t, te.codexConfig(), strings.Replace(want, "x = 1\n", "x = 1\ny = 2\n", 1))
 	te.integrate(t, integrateOpts{apply: true, remove: []string{wire.HarnessCodex}})
 	if got := readFile(t, te.codexConfig()); got != before+"y = 2\n" {
 		t.Fatalf("after remove = %q", got)
@@ -292,7 +292,7 @@ func TestCodexNotifyFallbackSwitchesToHooks(t *testing.T) {
 	if got := strings.Join(changeIDs(r.Changes), ","); got != "codex-hooks,codex-config" {
 		t.Fatalf("changes = %s", got)
 	}
-	if got, want := readFile(t, te.codexConfig()), "model = \"o3\"\n\n[tui]\nx = 1\n\n[features]\nhooks = true\n"; got != want {
+	if got, want := readFile(t, te.codexConfig()), "model = \"o3\"\n\n[tui]\nx = 1\n"+codexMCPBlock(te)+"\n[features]\nhooks = true\n"; got != want {
 		t.Fatalf("config.toml = %q want %q", got, want)
 	}
 	if h := codexHarness(t, te); !h.Integrated {
@@ -308,7 +308,7 @@ func TestCodexNotifyFallbackSwitchesToHooks(t *testing.T) {
 	user := "notify = [\"python3\", \"/home/u/notify.py\"]\n"
 	writeFile(t, te.codexConfig(), user)
 	te.integrate(t, integrateOpts{apply: true, harness: []string{wire.HarnessCodex}})
-	if got := readFile(t, te.codexConfig()); got != user+"\n[features]\nhooks = true\n" {
+	if got := readFile(t, te.codexConfig()); got != user+"\n[features]\nhooks = true\n"+codexMCPBlock(te) {
 		t.Fatalf("user's notify touched: %q", got)
 	}
 }

@@ -226,8 +226,13 @@ func (r *prep) has(ctx context.Context, ref string) bool {
 
 // fetch updates origin's base branch. Failing to (offline, no origin) is
 // only logged: the branch is then made from what the checkout has. So is
-// a fetch over its time limit, skipped.
+// a fetch over its time limit, skipped. A task that starts from its
+// BaseCommit has nothing to fetch.
 func (r *prep) fetch(ctx context.Context) error {
+	if r.Task.BaseCommit != "" {
+		r.logf("starting from commit %s", r.Task.BaseCommit)
+		return nil
+	}
 	args := []string{"fetch", "origin"}
 	if r.Task.Base != "" {
 		args = append(args, r.Task.Base)
@@ -243,9 +248,15 @@ func (r *prep) fetch(ctx context.Context) error {
 	return nil
 }
 
-// baseRef is the commit a new branch starts from: origin's base branch,
-// else a local one.
+// baseRef is the commit a new branch starts from: the task's BaseCommit
+// when it has one, else origin's base branch, else a local one.
 func (r *prep) baseRef(ctx context.Context) (string, error) {
+	if c := r.Task.BaseCommit; c != "" {
+		if !r.has(ctx, c) {
+			return "", fmt.Errorf("commit %s not found", c)
+		}
+		return c, nil
+	}
 	b := r.Task.Base
 	for _, ref := range []string{"refs/remotes/origin/" + b, "refs/heads/" + b} {
 		if r.has(ctx, ref) {

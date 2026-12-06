@@ -99,6 +99,11 @@ type Task struct {
 	URL    string `json:"url"`
 	Branch string `json:"branch"`
 	Base   string `json:"base"`
+	// BaseCommit (a named task; omitted: none) is the commit the task's
+	// branch starts from instead of Base, which is then only where its
+	// changes are looked for when it is removed: a delegation's child
+	// starts where its parent's HEAD was (ADR 0030).
+	BaseCommit string `json:"base_commit,omitempty"`
 	// Worktree is where the task is worked on; Repo itself when InPlace.
 	Worktree string `json:"worktree"`
 	// InPlace: the task uses the source checkout, no worktree of its own.
@@ -117,6 +122,9 @@ type Task struct {
 	// RelayID is the relay that made the task (relay.start; omitted:
 	// none). relay.abort removes such a task while it is not ready.
 	RelayID string `json:"relay_id,omitempty"`
+	// DelegatedBy is the agent whose delegation made the task (a worktree
+	// child's named task; omitted: none), as Session.DelegatedBy.
+	DelegatedBy *DelegatedBy `json:"delegated_by,omitempty"`
 }
 
 // TaskSetup is a scripts.setup waiting for the user: its text and its
@@ -190,6 +198,11 @@ type TaskRegisterParams struct {
 	SessionID string `json:"session_id"`
 	// RelayID: the task is a relay's (relay.start), as Task.RelayID.
 	RelayID string `json:"relay_id,omitempty"`
+	// BaseCommit: as Task.BaseCommit.
+	BaseCommit string `json:"base_commit,omitempty"`
+	// DelegatedBy: as Task.DelegatedBy; the daemon's own delegations set
+	// it, never a client.
+	DelegatedBy *DelegatedBy `json:"-"`
 }
 
 // TaskRegisterResult: without Existed the caller starts the prepared

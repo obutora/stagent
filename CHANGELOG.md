@@ -3,6 +3,128 @@
 Each release's section is its GitHub release notes (`scripts/release.sh`
 publishes it with the binaries).
 
+## 0.31.0
+
+### Added
+
+- Delegation requests (#2108, ADR 0030, capability `delegation`, Linux and
+  macOS): a coding agent running in a stagent session can ask for another
+  agent to take a piece of work — `stagent delegate [flags] <task>` or the
+  MCP server `stagent mcp` (tools `delegate_task`, `delegation_status`),
+  which `integrate --harness claude|codex` now registers
+  (`~/.claude.json` `mcpServers.stagent`, `[mcp_servers.stagent]` in
+  `~/.codex/config.toml`). The daemon's `delegation.open` takes a request
+  only from such an agent (the connection's process tree leads from an
+  agent to a live session's `holder_pid`; otherwise `not_in_session`),
+  checks it (`task` 16 KiB, `title` 80 and `role` 40 characters, harness
+  `claude|codex|omp`, `model`, `isolation` `worktree|shared`,
+  `permission` `read|write` and no more than the parent's command line
+  gave it — `permission_escalation`), answers at once `{delegation_id,
+  state: "pending", existed}` and starts nothing. A repeated
+  `client_request_id` of the same conversation answers the first request
+  (`conflict` when it asks for something else); 5 requests may wait per
+  host (`too_many`), each 24 hours (`expired`). The app answers with
+  `delegation.answer {id, approve, lang?}` (refused to agents'
+  process trees; the first answer only, then `closed`): approving starts
+  the child — a named task from the commit the parent's HEAD was on
+  (`worktree`; `Task.base_commit`) or a session in the parent's directory
+  (`shared`) — with the harness, `--model`, the agent schedules'
+  permission flags and the task as its first prompt; the child's session
+  is called by the request's `title` (its nickname, the first 40
+  characters). The request follows
+  the child to `completed` (its first turn ended; `reply` its last
+  reply), `failed` or `interrupted`. `delegation.get`, `delegation.list`,
+  `watch`'s `delegations` and `delegation.changed` read them; they are
+  kept in `state/delegations.json`, closed ones for 7 days — longer while
+  the child's session lives, whose `delegated_by` they give. A new
+  request is pushed without its words (reason `delegation`, link
+  `dl=<id>`), unless `notify.reasons.delegation` (new, default `true`)
+  is off.
+
+- Delegation notices (委譲の知らせ, #2109, ADR 0030): each delegation
+  request that closes — its child completed, failed or was interrupted,
+  or it was refused or expired — is told once to the agent that asked,
+  as a chat message typed into the session that carries its conversation
+  now (resolved again at each try: a resume or a relay moves it). It goes
+  through the send gate of resume at reset, and only once that agent has
+  rested 5 s with nothing typed for 30 s, never into a running turn;
+  notices waiting together go as one message. The message is fixed —
+  `[stagent 委譲 <id>] …` in the answering app's `lang` (else
+  `notify.lang`), with the child's harness and branch, the reason of a
+  failure, the child's last reply (control characters dropped, 4 KiB,
+  16 KiB per message) and `stagent delegate show <id>`. The new
+  `Delegation.notice` `{state, at, session_id?}` follows it:
+  `pending` → `claimed` → `delivered` → `acknowledged` (the parent worked
+  after it); a notice not typed (`menu_open`: tried again after 30 s; the
+  session ended) is `pending` again, and one the daemon stopped amid
+  typing is `delivered` after the restart when the parent's transcript
+  shows it, else typed again. While the asking agent is gone
+  (`parent.live` false, now followed while the notice waits too) the
+  notice waits for its conversation; the new `delegation.dispose {id}`
+  (refused to agents' process trees) drops it (`disposed`), as does the
+  request being forgotten 7 days after it closed (told with
+  `delegation.changed` first).
+
+- Parents of delegated children (#2114): a delegation's child session and
+  a worktree child's task carry `delegated_by` `{delegation_id,
+  session_id, conversation_id?, harness}` — the agent that asked, found
+  again by its conversation once it is resumed or relayed. A child that
+  delegates in turn is its grandchild's parent, so the chain nests.
+
+- Resume at reset (リセットで続ける, #2102): the daemon finds an agent
+  whose turn a limit window of its account refused (上限で止まった agent)
+  and shows it as `Session.limit_stop` `{window?, label?, resets_at?, at}`
+  — Claude Code by its `StopFailure` hook (now registered) and the
+  transcript's `usage_limit_reached` line, Codex by its rollout's
+  `usage_limit_exceeded` turn end (read every 10 s), omp by the UsageLimit
+  bit of the reply's `errorId`, Antigravity CLI by its `Stop` with
+  `terminationReason` `ERROR` and the transcript's quota error; the window
+  is the named one or the account's that ran out (omp and Antigravity CLI:
+  filled in once measured), and the next prompt drops it. The new
+  `session.resume_at {id, at?}` → `ResumeBooking` books typing a short
+  "continue" (in `notify.lang`) into the agent after the reset (2 min for
+  Claude Code, which goes first by itself; 30 s for the others) and
+  `session.resume_cancel {id}` drops it; both refused to a coding agent's
+  process tree (`agent_refused`). `Session.resume` `{state, at, booked_at,
+  done_at?, reason?}` shows it. At its time the prompt goes only when the
+  agent is idle (resting at its prompt — Claude Code's `idle_prompt` —
+  counts), no menu is on its screen and nobody went on since
+  (`busy`, `menu_open`, `newer_input`, `ended`, `send_failed`); one not
+  sent is notified (reason `resume`). The bookings outlive a daemon
+  restart (`state/resumes.json`): one whose time came meanwhile is sent
+  once its session registers again, never twice.
+
+- Subagents in the terminal chat view (#2091, `stagent follow`, follow
+  protocol still 1): the `tool` row of a call that starts subagents —
+  Claude Code's `Task` / `Agent`, Codex's `spawn_agent`, omp's `task` —
+  carries `subagents`, `[{id, name?, status, started?, ended?, last?}]`:
+  `status` `running`, `completed` or `failed` as the transcript reports
+  it (one it reports no end of that started before the agent's process
+  did died with an earlier process: `failed`), `last` the subagent's
+  newest row as one line. When they change, a
+  new frame `{t: "subagents", key, call_id, subagents}` replaces a row's
+  list (apps ignore frames they do not know). `detail` of such a row adds
+  `subagents` with each one's newest 30 rows (`messages`, `cursor`), and
+  `{op: "detail", call_id, subagent, before}` pages one subagent's
+  conversation back. Linked from Claude Code's `subagents/agent-<id>.jsonl`
+  (and `.meta.json` while the call waits), Codex's `SubAgentActivity`
+  events and the subagent's rollout, omp's task results and
+  `<session>/<task id>.jsonl`. `transcript.get` is unchanged. PROTOCOL.md
+  ("Subagents") lists what each harness records.
+- An agent whose turn ends with children still at work keeps working
+  (#2097): Claude Code's background agents (a background shell or monitor
+  is not waited on) and Codex's subagents. The session stays `working`,
+  `Session.children_working` counts the children, and `turn_complete`
+  waits until the last one is done (it came as soon as the turn ended,
+  while a background agent still worked). The count goes
+  with the agent's process: its exit or `SessionEnd` clears it. Read from
+  Claude Code's `Stop` `background_tasks` and `SubagentStop`, Codex's
+  `SubagentStart` / `SubagentStop`, its rollout's `SubAgentActivity` and
+  the subagents' rollouts (one stopped with `interrupt_agent` sends no
+  hook). The new hooks need `stagent integrate --apply` again and a
+  restart of Claude Code and Codex; until then turns end as before.
+  PROTOCOL.md ("Children").
+
 ## 0.30.0
 
 ### Added

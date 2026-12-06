@@ -63,7 +63,9 @@ type Layout struct {
 	// the daemon writes it: <StateDir>/agents.json
 	StoppedAgents string
 	Relays        string // <StateDir>/relays.json
+	Delegations   string // <StateDir>/delegations.json — the delegation requests (ADR 0030); only the daemon writes it
 	Nicknames     string // <StateDir>/nicknames.json — the nicknames (呼び名) of live sessions; only the daemon writes it
+	Resumes       string // <StateDir>/resumes.json — the limit stops and booked resumes (リセットで続ける) of live sessions; only the daemon writes it
 	RelayOut      string // <StateDir>/relay-out — relay.prepare's packages (relay source)
 	RelayIn       string // <StateDir>/relay — received packages and relay documents (relay target)
 	UsageIndex    string // <StateDir>/usage-index.json — the usage counted from the transcripts; only the daemon writes it
@@ -141,7 +143,9 @@ func resolve(home string, isolated bool) (*Layout, error) {
 	l.ScheduleRuns = filepath.Join(l.StateDir, "schedule-runs")
 	l.StoppedAgents = filepath.Join(l.StateDir, "agents.json")
 	l.Relays = filepath.Join(l.StateDir, "relays.json")
+	l.Delegations = filepath.Join(l.StateDir, "delegations.json")
 	l.Nicknames = filepath.Join(l.StateDir, "nicknames.json")
+	l.Resumes = filepath.Join(l.StateDir, "resumes.json")
 	l.RelayOut = filepath.Join(l.StateDir, "relay-out")
 	l.RelayIn = filepath.Join(l.StateDir, "relay")
 	l.UsageIndex = filepath.Join(l.StateDir, "usage-index.json")

@@ -41,12 +41,13 @@ const (
 
 // Frame names (the "t" member).
 const (
-	frameHello    = "hello"
-	frameTarget   = "target"
-	frameMessages = "messages"
-	framePage     = "page"
-	frameDetail   = "detail"
-	frameError    = "error"
+	frameHello     = "hello"
+	frameTarget    = "target"
+	frameMessages  = "messages"
+	framePage      = "page"
+	frameDetail    = "detail"
+	frameSubagents = "subagents"
+	frameError     = "error"
 )
 
 type helloFrame struct {
@@ -96,15 +97,35 @@ type pageFrame struct {
 	Cursor   int64          `json:"cursor"`
 }
 
-// detailFrame answers a detail op (transcript.Detail).
+// detailFrame answers a detail op (transcript.Detail): the call's, its
+// subagents with the newest page of each one's conversation; or, asked
+// with subagent, that subagent with the page before the op's before.
 type detailFrame struct {
-	T         string `json:"t"`
-	CallID    string `json:"call_id"`
-	Found     bool   `json:"found"`
-	Input     string `json:"input,omitempty"`
-	Output    string `json:"output,omitempty"`
-	Patch     string `json:"patch,omitempty"`
-	Truncated bool   `json:"truncated"`
+	T         string           `json:"t"`
+	CallID    string           `json:"call_id"`
+	Subagent  string           `json:"subagent,omitempty"`
+	Found     bool             `json:"found"`
+	Input     string           `json:"input,omitempty"`
+	Output    string           `json:"output,omitempty"`
+	Patch     string           `json:"patch,omitempty"`
+	Subagents []subagentDetail `json:"subagents,omitempty"`
+	Truncated bool             `json:"truncated"`
+}
+
+// subagentDetail is a subagent and a page of its conversation.
+type subagentDetail struct {
+	wire.Subagent
+	Messages []wire.Message `json:"messages"`
+	Cursor   int64          `json:"cursor"`
+}
+
+// subagentsFrame carries the subagents of a tool row sent before, as they
+// are now.
+type subagentsFrame struct {
+	T         string          `json:"t"`
+	Key       string          `json:"key"`
+	CallID    string          `json:"call_id"`
+	Subagents []wire.Subagent `json:"subagents"`
 }
 
 type errorFrame struct {
@@ -114,10 +135,11 @@ type errorFrame struct {
 
 // request is one line of stdin.
 type request struct {
-	Op     string  `json:"op"`
-	Key    *string `json:"key"`
-	Before int64   `json:"before"`
-	CallID string  `json:"call_id"`
+	Op       string  `json:"op"`
+	Key      *string `json:"key"`
+	Before   int64   `json:"before"`
+	CallID   string  `json:"call_id"`
+	Subagent string  `json:"subagent"`
 }
 
 const followUsage = `usage: stagent follow [--session ID]
@@ -216,6 +238,9 @@ type followed struct {
 	key, path, harness string
 	offset             int64 // tail position
 	cursor             int64 // start of the oldest page sent
+	// subs reads the transcript and links the subagents of its rows (set
+	// while path is).
+	subs *transcript.Subagents
 }
 
 // follower holds the state of one `stagent follow` run. Every method runs
@@ -320,7 +345,14 @@ func (f *follower) scan() error {
 	if err := f.report(f.last.errs); err != nil {
 		return err
 	}
-	return f.publish()
+	if err := f.publish(); err != nil {
+		return err
+	}
+	if f.cur.subs == nil {
+		return nil
+	}
+	f.cur.subs.Refresh()
+	return f.sendSubagents()
 }
 
 // readRecord reads the daemon's record of the followed session. The scan
@@ -594,8 +626,10 @@ func (f *follower) publish() error {
 // selected agent or its transcript changed.
 func (f *follower) follow(a *agent) error {
 	var next followed
+	var since int64 // a's process start, unix ms
 	if a != nil {
 		next = followed{key: a.info.Key, path: a.info.TranscriptPath, harness: a.info.Harness}
+		since = a.id.start / int64(time.Millisecond)
 	}
 	if next.key == f.cur.key && next.path == f.cur.path {
 		return nil
@@ -604,12 +638,13 @@ func (f *follower) follow(a *agent) error {
 	if next.path == "" {
 		return nil
 	}
-	page, err := transcript.ReadPage(next.path, next.harness, 0, pageSize)
+	subs := transcript.NewSubagents(next.path, next.harness, since)
+	page, err := subs.ReadPage(0, pageSize)
 	if err != nil {
 		f.cur.path = "" // the next scan tries again
 		return f.sendError("read transcript: " + err.Error())
 	}
-	f.cur.offset, f.cur.cursor = page.End, page.Cursor
+	f.cur.offset, f.cur.cursor, f.cur.subs = page.End, page.Cursor, subs
 	return f.out.Encode(messagesFrame{
 		T:        frameMessages,
 		Key:      next.key,
@@ -626,22 +661,35 @@ func (f *follower) tail() error {
 	if f.cur.path == "" {
 		return nil
 	}
-	msgs, off, err := transcript.ReadFrom(f.cur.path, f.cur.harness, f.cur.offset)
+	msgs, off, err := f.cur.subs.ReadFrom(f.cur.offset)
 	if err != nil {
 		return nil // gone or unreadable: the next scan resolves the transcript again
 	}
 	f.cur.offset = off
-	if len(msgs) == 0 {
-		return nil
+	if len(msgs) > 0 {
+		if err := f.out.Encode(messagesFrame{
+			T:        frameMessages,
+			Key:      f.cur.key,
+			Path:     f.cur.path,
+			Harness:  f.cur.harness,
+			Messages: msgs,
+			Cursor:   f.cur.cursor,
+		}); err != nil {
+			return err
+		}
 	}
-	return f.out.Encode(messagesFrame{
-		T:        frameMessages,
-		Key:      f.cur.key,
-		Path:     f.cur.path,
-		Harness:  f.cur.harness,
-		Messages: msgs,
-		Cursor:   f.cur.cursor,
-	})
+	return f.sendSubagents()
+}
+
+// sendSubagents sends the subagents of the rows sent before that changed
+// since.
+func (f *follower) sendSubagents() error {
+	for _, u := range f.cur.subs.Updates() {
+		if err := f.out.Encode(subagentsFrame{T: frameSubagents, Key: f.cur.key, CallID: u.CallID, Subagents: u.Subagents}); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (f *follower) handle(line []byte) error {
@@ -655,7 +703,7 @@ func (f *follower) handle(line []byte) error {
 	case "older":
 		return f.older(r.Before)
 	case "detail":
-		return f.detail(r.CallID)
+		return f.detail(r)
 	}
 	return f.sendError(fmt.Sprintf("unknown op %q", r.Op))
 }
@@ -682,7 +730,7 @@ func (f *follower) older(before int64) error {
 	}
 	reply := pageFrame{T: framePage, Key: f.cur.key, Messages: []wire.Message{}}
 	if before > 0 {
-		page, err := transcript.ReadPage(f.cur.path, f.cur.harness, before, pageSize)
+		page, err := f.cur.subs.ReadPage(before, pageSize)
 		if err != nil {
 			return f.sendError("read transcript: " + err.Error())
 		}
@@ -692,17 +740,34 @@ func (f *follower) older(before int64) error {
 	return f.out.Encode(reply)
 }
 
-// detail answers with the tool call callID of the followed transcript, its
-// input, output and patch, read from the transcript now; not found when no
-// transcript is followed, it cannot be read or holds no such call.
-func (f *follower) detail(callID string) error {
-	reply := detailFrame{T: frameDetail, CallID: callID}
-	if f.cur.path != "" {
-		if d, err := transcript.ReadDetail(f.cur.path, f.cur.harness, callID); err == nil {
+// detail answers with the tool call r.CallID of the followed transcript,
+// its input, output and patch and its subagents' conversations, read from
+// the transcript now; not found when no transcript is followed, it cannot
+// be read or holds no such call. With r.Subagent, it answers with that
+// subagent of the call and the page of its conversation before r.Before.
+func (f *follower) detail(r request) error {
+	reply := detailFrame{T: frameDetail, CallID: r.CallID, Subagent: r.Subagent}
+	switch {
+	case f.cur.path == "":
+	case r.Subagent != "":
+		if c, ok := f.cur.subs.Conversation(r.CallID, r.Subagent, r.Before); ok {
+			reply.Found, reply.Subagents = true, []subagentDetail{subagentDetailOf(c)}
+		}
+	default:
+		if d, err := transcript.ReadDetail(f.cur.path, f.cur.harness, r.CallID); err == nil {
 			reply.Found, reply.Input, reply.Output, reply.Patch, reply.Truncated = d.Found, d.Input, d.Output, d.Patch, d.Truncated
+		}
+		if reply.Found {
+			for _, c := range f.cur.subs.Conversations(r.CallID) {
+				reply.Subagents = append(reply.Subagents, subagentDetailOf(c))
+			}
 		}
 	}
 	return f.out.Encode(reply)
+}
+
+func subagentDetailOf(c transcript.SubagentConversation) subagentDetail {
+	return subagentDetail{Subagent: c.Subagent, Messages: nonNil(c.Messages), Cursor: c.Cursor}
 }
 
 func (f *follower) sendError(msg string) error {

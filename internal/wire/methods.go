@@ -61,12 +61,18 @@ var DaemonMethods = map[string]bool{
 	MethodPresenceSet: true, MethodTaskList: true, MethodTaskSetup: true,
 	MethodScheduleList: true, MethodScheduleCreate: true, MethodScheduleRuns: true, MethodSchedulePreview: true,
 	MethodScheduleUpdate: true, MethodScheduleRemove: true, MethodSchedulePause: true, MethodScheduleResume: true,
-	MethodScheduleRunNow:     true,
-	MethodScheduleOutput:     true,
-	MethodUsageGet:           true,
-	MethodStoppedRemove:      true,
-	MethodSessionSetNickname: true,
-	MethodRelayRecord:        true,
+	MethodScheduleRunNow:      true,
+	MethodScheduleOutput:      true,
+	MethodUsageGet:            true,
+	MethodStoppedRemove:       true,
+	MethodSessionSetNickname:  true,
+	MethodSessionResumeAt:     true,
+	MethodSessionResumeCancel: true,
+	MethodRelayRecord:         true,
+	MethodDelegationAnswer:    true,
+	MethodDelegationGet:       true,
+	MethodDelegationList:      true,
+	MethodDelegationDispose:   true,
 }
 
 // HolderMethods are forwarded by the bridge to the session's holder.
@@ -149,8 +155,12 @@ type WatchResult struct {
 	// newest found_at first; stopped.updated replaces the list. Older
 	// stagent versions omit it.
 	Stopped []StoppedAgent `json:"stopped"`
-	Seq     int64          `json:"seq"` // latest seq at subscription time
-	Missed  []Event        `json:"missed"`
+	// Delegations: the delegation requests (Linux and macOS; empty
+	// elsewhere), oldest first; delegation.changed follows the changes.
+	// Older stagent versions omit it.
+	Delegations []Delegation `json:"delegations"`
+	Seq         int64        `json:"seq"` // latest seq at subscription time
+	Missed      []Event      `json:"missed"`
 	// Truncated: events between Since and Missed[0] were dropped by retention.
 	Truncated bool `json:"truncated"`
 }

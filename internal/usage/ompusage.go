@@ -30,6 +30,14 @@ var ompHarnesses = map[string]string{
 	"openai-codex": wire.HarnessCodex,
 }
 
+// OmpHarness is the harness whose account omp's provider id uses (its
+// limit windows are recorded under it); ok is false for a provider whose
+// windows stagent does not measure.
+func OmpHarness(provider string) (h string, ok bool) {
+	h, ok = ompHarnesses[provider]
+	return h, ok
+}
+
 // OmpMeasurement is what omp told for the account of one harness.
 type OmpMeasurement struct {
 	Harness string

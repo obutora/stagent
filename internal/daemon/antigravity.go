@@ -1,5 +1,7 @@
 package daemon
 
+import "github.com/obutora/stagent/internal/limitstop"
+
 // antigravityDaemon: Antigravity CLI's hooks, as stagent's hook rewrites
 // them (hook/antigravity.go), are SessionStart, UserPromptSubmit (the
 // first model call of a turn), PreToolUse, PostToolUse, Stop and
@@ -21,9 +23,16 @@ package daemon
 //     output never goes quiet amid a turn.
 //   - Its question tool, ask_question, comes as the tool's PreToolUse and
 //     ends with its PostToolUse, also when the user skips it (Esc).
+//   - A Stop of an error may end its turn on a limit window (resume.go).
 var antigravityDaemon = daemonHarness{
 	watchPrompt:     true,
 	checkHook:       hookPreToolUse,
 	menuOnScreen:    true,
 	turnEndsUnheard: true,
+	limitStop: &limitStopReader{
+		onHook: func(event string, pl hookPayload) bool {
+			return event == hookStop && pl.TerminationReason == "ERROR"
+		},
+		read: limitstop.Antigravity,
+	},
 }

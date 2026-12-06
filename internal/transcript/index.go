@@ -88,6 +88,8 @@ var formats = map[string]format{
 	wire.HarnessOpenCode:    openCodeFormat,
 	wire.HarnessGrok:        grokFormat,
 	wire.HarnessAntigravity: antigravityFormat,
+	// Not a harness: the subagent conversations of Claude Code.
+	claudeSidechain: claudeSidechainFormat,
 }
 
 // entry is the cached metadata of one transcript file.

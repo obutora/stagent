@@ -15,7 +15,7 @@ func TestPlanShowsDiffAndWritesNothing(t *testing.T) {
 	if r.Applied {
 		t.Fatal("plan reported applied")
 	}
-	if got := strings.Join(changeIDs(r.Changes), ","); got != "claude,omp" {
+	if got := strings.Join(changeIDs(r.Changes), ","); got != "claude,claude-mcp,omp" {
 		t.Fatalf("changes = %s", got)
 	}
 	c := r.Changes[0]
@@ -24,10 +24,10 @@ func TestPlanShowsDiffAndWritesNothing(t *testing.T) {
 		!strings.Contains(c.Diff, "hook claude || true") {
 		t.Fatalf("claude diff:\n%s", c.Diff)
 	}
-	if o := r.Changes[1]; o.Action != "create" || !strings.Contains(o.Diff, "+"+extensionMarker) {
+	if o := r.Changes[2]; o.Action != "create" || !strings.Contains(o.Diff, "+"+extensionMarker) {
 		t.Fatalf("omp change: %+v", o)
 	}
-	if readFile(t, te.claudeSettings()) != orig || exists(te.ompExtension()) || exists(te.l.Manifest) {
+	if readFile(t, te.claudeSettings()) != orig || exists(te.ompExtension()) || exists(te.claudeJSON()) || exists(te.l.Manifest) {
 		t.Fatal("plan wrote to disk")
 	}
 }

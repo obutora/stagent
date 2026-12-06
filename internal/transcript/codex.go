@@ -155,7 +155,8 @@ func (x *Index) codexThreadNames() map[string]string {
 }
 
 // Only response_item records are read; event_msg records duplicate them for
-// the TUI (and differ between history modes).
+// the TUI (and differ between history modes). The one event_msg read is the
+// SubAgentActivity item, which no response_item carries (codexSubagent).
 
 type codexRecord struct {
 	Timestamp string          `json:"timestamp"`
@@ -193,6 +194,11 @@ type codexContent struct {
 var codexInjected = regexp.MustCompile(`^(<[A-Za-z_][A-Za-z0-9_ -]*>|# AGENTS\.md instructions)`)
 
 func parseCodex(line []byte, asked askedFunc) []Entry {
+	if bytes.Contains(line, []byte(`"SubAgentActivity"`)) {
+		if es := codexSubagent(line); es != nil {
+			return es
+		}
+	}
 	if !bytes.Contains(line, []byte(`"response_item"`)) {
 		return nil
 	}
@@ -268,6 +274,42 @@ func parseCodex(line []byte, asked askedFunc) []Entry {
 			input = codexActionInput(r.Payload)
 		}
 		return []Entry{toolCall("web_search", it.CallID, input, s, t)}
+	}
+	return nil
+}
+
+// codexSubagent reads the SubAgentActivity item of an item_completed
+// event: kind started ties the subagent's thread (agent_thread_id) to the
+// spawn_agent call (the item's id is the call's call_id) as running, kind
+// completed reports that it finished its task. Other kinds are not read.
+func codexSubagent(line []byte) []Entry {
+	var r struct {
+		Timestamp string `json:"timestamp"`
+		Type      string `json:"type"`
+		Payload   struct {
+			Type string `json:"type"`
+			Item struct {
+				Type          string `json:"type"`
+				ID            string `json:"id"`
+				Kind          string `json:"kind"`
+				AgentThreadID string `json:"agent_thread_id"`
+				AgentPath     string `json:"agent_path"`
+			} `json:"item"`
+		} `json:"payload"`
+	}
+	if json.Unmarshal(line, &r) != nil || r.Type != "event_msg" || r.Payload.Type != "item_completed" {
+		return nil
+	}
+	it := r.Payload.Item
+	if it.Type != "SubAgentActivity" || it.AgentThreadID == "" {
+		return nil
+	}
+	t := parseTime(r.Timestamp)
+	switch it.Kind {
+	case "started":
+		return []Entry{subagentEvent(it.ID, it.AgentThreadID, it.AgentPath, wire.SubagentRunning, t)}
+	case "completed":
+		return []Entry{subagentEvent("", it.AgentThreadID, it.AgentPath, wire.SubagentCompleted, t)}
 	}
 	return nil
 }

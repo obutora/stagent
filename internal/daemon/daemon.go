@@ -75,8 +75,13 @@ type Options struct {
 	// (macOS), reported by daemon.status.
 	Bootstrap bootstrap.Result
 	// Guard refuses some methods to coding agents' process trees (ADR
-	// 0004; default: harness.NewGuard(Layout)).
+	// 0004; default: harness.NewGuard(Layout)). Its lineage, when there is
+	// a guard, also serves delegation requests.
 	Guard *harness.Guard
+	// Lineage reads the ancestry of each connection where there is no
+	// Guard, which tells the agent and session a delegation request comes
+	// from (ADR 0030; default: harness.NewLineage, nil on Windows).
+	Lineage *harness.Lineage
 	// Now is the wall clock schedules run by and hooks are timed by
 	// (default time.Now), and ScheduleTick how often it is compared with
 	// the schedules' times (default 30 s). RunStartGrace: how long a run's
@@ -129,6 +134,9 @@ type Options struct {
 	// default bootid.Get): agents.json recorded in another boot means the
 	// host restarted (stopped.go).
 	BootID func() string
+	// ResumeTick is how often booked resumes are looked at and Codex's
+	// rollouts read for limit stops (default 10 s; see resume.go).
+	ResumeTick time.Duration
 }
 
 // Timer is a timer started by Options.AfterFunc; *time.Timer is one.
@@ -248,6 +256,16 @@ type Daemon struct {
 	// nicknames.json keeps them (nicknames.go).
 	nicknames map[string]string
 
+	// delegations: the delegation requests (delegations.go), oldest
+	// first; delegTimer fires the next review, noticeTimer the next look
+	// at the notices that wait (delegation_notice.go).
+	delegations []*delegationRec
+	delegTimer  Timer
+	noticeTimer Timer
+	// resumes: the limit stops and booked resumes of live sessions, by
+	// session id, as resumes.json keeps them (resume.go).
+	resumes map[string]*resumeRec
+
 	shutdown     chan struct{}
 	shutdownOnce sync.Once
 	wg           sync.WaitGroup
@@ -291,6 +309,9 @@ func New(opts Options) (*Daemon, error) {
 	}
 	if opts.Guard == nil {
 		opts.Guard = harness.NewGuard(opts.Layout)
+	}
+	if opts.Lineage == nil {
+		opts.Lineage = harness.NewLineage()
 	}
 	if opts.Now == nil {
 		opts.Now = time.Now
@@ -345,6 +366,9 @@ func New(opts Options) (*Daemon, error) {
 	if opts.BootID == nil {
 		opts.BootID = bootid.Get
 	}
+	if opts.ResumeTick <= 0 {
+		opts.ResumeTick = defaultResumeTick
+	}
 	l := opts.Layout
 	if err := l.EnsureDirs(); err != nil {
 		return nil, err
@@ -376,6 +400,10 @@ func New(opts Options) (*Daemon, error) {
 	relays, err := loadRelays(l.Relays)
 	if err != nil {
 		opts.Logf("daemon: relays: %v (starting without the relay trace)", err)
+	}
+	delegations, err := loadDelegations(l.Delegations)
+	if err != nil {
+		opts.Logf("daemon: delegations: %v (starting without delegation requests)", err)
 	}
 	roots := opts.Roots
 	if roots == nil {
@@ -427,6 +455,9 @@ func New(opts Options) (*Daemon, error) {
 		relays: relays,
 
 		nicknames: map[string]string{},
+		resumes:   map[string]*resumeRec{},
+
+		delegations: delegations,
 	}
 	// Errors of a private API turned off while the daemon was down.
 	for _, h := range privateAPIHarnesses {
@@ -446,6 +477,7 @@ func New(opts Options) (*Daemon, error) {
 	d.restoreChat()
 	d.restoreAgents()
 	d.restoreNicknames()
+	d.restoreResumes()
 	// A preparing task's holder registers again shortly after a restart;
 	// the review fails those whose session does not come back. A removal
 	// the restart cut short is over: the task is ready again, its stage
@@ -462,6 +494,7 @@ func New(opts Options) (*Daemon, error) {
 	}
 	d.reviewTasksLocked(d.started)
 	d.restoreSchedulesLocked()
+	d.restoreDelegationsLocked()
 	d.mu.Unlock()
 	return d, nil
 }
@@ -494,6 +527,7 @@ func (d *Daemon) Serve(ln net.Listener) error {
 	}
 	d.goTracked(d.runUsage)
 	d.goTracked(d.runPrivateAPI)
+	d.goTracked(d.runResumes)
 	go func() {
 		<-d.shutdown
 		ln.Close()
@@ -622,13 +656,29 @@ type connState struct {
 	// agentRefusal); logged is owned by the connection's handler.
 	refusal *wire.Error
 	logged  bool
+	// lineage is the connecting process and its ancestors, read when the
+	// connection was accepted (lineageErr: why they could not be), which
+	// tell where a delegation request comes from (delegations.go).
+	lineage    []harness.Ancestor
+	lineageErr error
 }
 
 func (d *Daemon) serveConn(nc net.Conn) {
 	// Decided now, not on the first refused method: an agent's process
 	// could otherwise keep the connection open until the agent exits, and
-	// call them once its parents no longer lead to an agent.
-	cs := &connState{nc: nc, refusal: d.opts.Guard.Check(nc)}
+	// call them once its parents no longer lead to an agent. The ancestry
+	// is read once, for both.
+	cs := &connState{nc: nc, lineageErr: errors.New("unsupported")}
+	switch g := d.opts.Guard; {
+	case g != nil:
+		lineage, err := g.Trace(nc)
+		cs.refusal = g.Refusal(lineage, err)
+		if delegationServed {
+			cs.lineage, cs.lineageErr = lineage, err
+		}
+	case delegationServed && d.opts.Lineage != nil:
+		cs.lineage, cs.lineageErr = d.opts.Lineage.Trace(nc)
+	}
 	d.mu.Lock()
 	if d.closed {
 		d.mu.Unlock()
@@ -655,8 +705,11 @@ func (d *Daemon) serveConn(nc net.Conn) {
 // agent's process tree may not call (ADR 0004): those that change settings
 // or stop the daemon, those that change tasks, schedules or stopped agents
 // (or start one: stopped.claim), session.end, which ends a session,
-// session.set_nickname, which names one, and relay.record and
-// relay.forget, which change the relay trace.
+// session.set_nickname, which names one, session.resume_at and
+// session.resume_cancel, which book what is typed into one, relay.record
+// and relay.forget, which change the relay trace, delegation.answer,
+// which approves or refuses an agent's delegation request (ADR 0030), and
+// delegation.dispose, which drops the notice of one.
 // Hooks, holders and readers (task.list, schedule.list included) are
 // served.
 func (d *Daemon) agentRefusal(cs *connState) *wire.Error {
@@ -677,7 +730,9 @@ func (d *Daemon) handle(ctx context.Context, cs *connState, m *wire.Msg) (any, e
 		wire.MethodScheduleRunNow,
 		wire.MethodStoppedRemove, wire.MethodStoppedClaim, wire.MethodStoppedUnclaim,
 		wire.MethodSessionEnd, wire.MethodSessionSetNickname,
-		wire.MethodRelayRecord, wire.MethodRelayForget:
+		wire.MethodSessionResumeAt, wire.MethodSessionResumeCancel,
+		wire.MethodRelayRecord, wire.MethodRelayForget,
+		wire.MethodDelegationAnswer, wire.MethodDelegationDispose:
 		if werr := d.agentRefusal(cs); werr != nil {
 			return nil, werr
 		}
@@ -953,6 +1008,52 @@ func (d *Daemon) handle(ctx context.Context, cs *connState, m *wire.Msg) (any, e
 		}
 		return struct{}{}, d.setNickname(p)
 
+	// agents in sessions, bridge, `stagent delegate`, `stagent mcp` →
+	// daemon (delegation requests)
+	case wire.MethodDelegationOpen:
+		var p wire.DelegationOpenParams
+		if err := rpc.Decode(m, &p); err != nil {
+			return nil, err
+		}
+		return d.delegationOpen(cs, p)
+	case wire.MethodDelegationAnswer:
+		var p wire.DelegationAnswerParams
+		if err := rpc.Decode(m, &p); err != nil {
+			return nil, err
+		}
+		return d.delegationAnswer(p)
+	case wire.MethodDelegationGet:
+		var p wire.DelegationRef
+		if err := rpc.Decode(m, &p); err != nil {
+			return nil, err
+		}
+		return d.delegationGet(p.ID)
+	case wire.MethodDelegationList:
+		var p wire.DelegationListParams
+		if err := rpc.Decode(m, &p); err != nil {
+			return nil, err
+		}
+		return d.delegationList(cs, p), nil
+	case wire.MethodDelegationDispose:
+		var p wire.DelegationRef
+		if err := rpc.Decode(m, &p); err != nil {
+			return nil, err
+		}
+		return d.delegationDispose(p.ID)
+	// bridge → daemon (resume at reset)
+	case wire.MethodSessionResumeAt:
+		var p wire.ResumeAtParams
+		if err := rpc.Decode(m, &p); err != nil {
+			return nil, err
+		}
+		return d.resumeAt(p)
+	case wire.MethodSessionResumeCancel:
+		var p wire.SessionRef
+		if err := rpc.Decode(m, &p); err != nil {
+			return nil, err
+		}
+		return struct{}{}, d.resumeCancel(p)
+
 	// install / doctor → daemon
 	case wire.MethodDaemonStatus:
 		return d.status(), nil
@@ -1117,9 +1218,11 @@ func (d *Daemon) watch(cs *connState, id *int64, p wire.WatchParams) {
 		Unwrapped: d.unwrappedListLocked(),
 		Tasks:     d.taskListLocked(),
 		Stopped:   d.stoppedListLocked(),
-		Seq:       d.log.Seq(),
-		Missed:    missed,
-		Truncated: truncated,
+
+		Delegations: d.delegationListLocked(),
+		Seq:         d.log.Seq(),
+		Missed:      missed,
+		Truncated:   truncated,
 	}
 	b, err := json.Marshal(res)
 	if err != nil {

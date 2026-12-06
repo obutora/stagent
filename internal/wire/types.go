@@ -78,11 +78,18 @@ type Session struct {
 	// set with state waiting_input by the agent's question hook (claude's
 	// AskUserQuestion, Codex's request_user_input, omp's ask) and dropped with that state: answered, the turn
 	// moved on, or output activity took over.
-	Question       *Question `json:"question,omitempty"`
-	Cols           int       `json:"cols"`
-	Rows           int       `json:"rows"`
-	StartedAt      int64     `json:"started_at"`       // unix ms
-	LastActivityAt int64     `json:"last_activity_at"` // unix ms, last PTY output
+	Question *Question `json:"question,omitempty"`
+	// ChildrenWorking is how many children of the agent (its background
+	// subagents) still work after its turn ended (omitted: none). While
+	// any does, the agent's turn is not over: state stays working
+	// (state_source hook) and no turn_complete notification comes; it
+	// comes when the last child is done and the agent took no turn of
+	// its own for it. Non-zero only with state working.
+	ChildrenWorking int   `json:"children_working,omitempty"`
+	Cols            int   `json:"cols"`
+	Rows            int   `json:"rows"`
+	StartedAt       int64 `json:"started_at"`       // unix ms
+	LastActivityAt  int64 `json:"last_activity_at"` // unix ms, last PTY output
 	// LastLocalInputAt is when a terminal on the host last typed anything
 	// into the session, unix ms: the passthrough session's own terminal or
 	// a `stagent attach` (session.input with local); 0 (omitted) until one
@@ -123,6 +130,16 @@ type Session struct {
 	// session lives, across its own restarts; apps show it in place of
 	// any title.
 	Nickname string `json:"nickname,omitempty"`
+	// LimitStop is the limit stop the agent's last turn ended on (omitted:
+	// none): set when the daemon finds it, dropped by the
+	// next prompt. Resume is the session's booked resume at reset, or how
+	// the last one went (omitted: none). See PROTOCOL.md "Resume at reset".
+	LimitStop *LimitStop     `json:"limit_stop,omitempty"`
+	Resume    *ResumeBooking `json:"resume,omitempty"`
+	// DelegatedBy is the agent that asked for this session through a
+	// delegation (ADR 0030; omitted: none). The daemon sets it on the
+	// delegation's child session only; what a holder sends is ignored.
+	DelegatedBy *DelegatedBy `json:"delegated_by,omitempty"`
 }
 
 // Question is a choice question an agent asked through its question tool
@@ -301,6 +318,11 @@ type NotificationData struct {
 	// Usage: a digest folding some usage_limit notification; its links
 	// carry an empty u= (the host's usage screen). Not part of the event.
 	Usage bool `json:"-"`
+	// DelegationID: a notification of reason "delegation" is about that
+	// request (Delegation). It carries none of the request's words; ntfy's
+	// sequence ID and the chat message it replaces are the request's, and
+	// the links carry dl=<id>.
+	DelegationID string `json:"delegation_id,omitempty"`
 }
 
 // Approval is a pending permission request reported by a harness hook. It
@@ -376,6 +398,10 @@ type Message struct {
 	// Changes are the files a file-changing tool row changes, as its input
 	// tells.
 	Changes []FileChange `json:"changes,omitempty"`
+	// Subagents are the subagents a subagent-starting tool row (Claude
+	// Code's Task / Agent, Codex's spawn_agent, omp's task) started, as
+	// `stagent follow` links them; absent elsewhere.
+	Subagents []Subagent `json:"subagents,omitempty"`
 }
 
 // FileChange is what a file-changing tool call does to one file: the lines
@@ -384,6 +410,28 @@ type FileChange struct {
 	Path    string `json:"path"`
 	Added   int    `json:"added"`
 	Removed int    `json:"removed"`
+}
+
+// States of a Subagent.
+const (
+	SubagentRunning   = "running"
+	SubagentCompleted = "completed"
+	SubagentFailed    = "failed"
+)
+
+// Subagent is one subagent a tool call started: what `stagent follow`'s
+// chat view shows of it on the call's row. Its conversation is fetched
+// with the detail op.
+type Subagent struct {
+	ID     string `json:"id"` // the harness's id of the subagent
+	Name   string `json:"name,omitempty"`
+	Status string `json:"status"` // SubagentRunning | SubagentCompleted | SubagentFailed
+	// Started and Ended (unix ms) are when it started and when it ended
+	// (completed or failed), when known.
+	Started int64 `json:"started,omitempty"`
+	Ended   int64 `json:"ended,omitempty"`
+	// Last is the newest row of its conversation as one line.
+	Last string `json:"last,omitempty"`
 }
 
 // Kinds of Ask.
@@ -540,6 +588,9 @@ type NotifyReasons struct {
 	// UsageLimit: a limit window (上限の枠) passing 80% and 100%, and
 	// resetting after 100% (default true).
 	UsageLimit *bool `json:"usage_limit,omitempty"`
+	// Delegation: a coding agent's delegation request arriving (default
+	// true; ReasonDelegation).
+	Delegation *bool `json:"delegation,omitempty"`
 }
 
 // NotifyReasons.Exited values.
@@ -674,6 +725,9 @@ func (c Config) WithDefaults() Config {
 	}
 	if nr.UsageLimit == nil {
 		nr.UsageLimit = new(true)
+	}
+	if nr.Delegation == nil {
+		nr.Delegation = new(true)
 	}
 	if nr.Exited == "" {
 		nr.Exited = ExitedError
