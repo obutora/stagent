@@ -3,6 +3,24 @@
 Each release's section is its GitHub release notes (`scripts/release.sh`
 publishes it with the binaries).
 
+## 0.31.1
+
+### Added
+
+- `doctor`'s `harnesses[]` tell a harness set up by an earlier stagent
+  (#2151): `outdated` is true when the harness is found and integrated
+  and `integrate --harness <id>` would add or change something now — the
+  hook events and the MCP server 0.31.0 added, for one. It is
+  integrate's own plan for the host, so what integrate does not add there
+  (the MCP server on Windows, hooks where Codex runs the notify program)
+  never counts. `declined` lists the harness's changes the user declined.
+- `integrate --decline claude-mcp,codex-mcp` leaves stagent's MCP server
+  out (#2151, ADR 0030): the change is a `skip` with `declined: true`
+  (note `declined`), and with `--apply` the manifest remembers it
+  (`declined`), so every later `integrate` skips it and `doctor` does not
+  count it as `outdated`. `--undecline <ids>` forgets it and plans the
+  harness, adding the server.
+
 ## 0.31.0
 
 ### Added

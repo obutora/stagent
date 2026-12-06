@@ -21,6 +21,14 @@ const (
 	codexMCPTable = "mcp_servers." + mcpServerName
 )
 
+// declinable maps the changes `integrate --decline` can leave out to their
+// harness: the MCP servers, since handing an agent the power to ask for
+// work is the user's call (ADR 0030).
+var declinable = map[string]string{claudeMCPID: wire.HarnessClaude, codexMCPID: wire.HarnessCodex}
+
+// declinableIDs are the keys of declinable, for --decline / --undecline.
+var declinableIDs = []string{claudeMCPID, codexMCPID}
+
 // mcpServed: the host takes delegation requests.
 func (e *env) mcpServed() bool { return wire.DelegationServedOn(e.goos) }
 

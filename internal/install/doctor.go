@@ -93,6 +93,13 @@ type HarnessReport struct {
 	Integrated     bool     `json:"integrated"`
 	HooksSupported bool     `json:"hooks_supported"`
 	Notes          []string `json:"notes"`
+	// Outdated: found and integrated, and `integrate --harness <id>` would
+	// create or change something beyond what the user declined (stagent
+	// updated since, or an element was taken out).
+	Outdated bool `json:"outdated"`
+	// Declined are the change ids of this harness the user left out with
+	// `integrate --decline` (claude-mcp, codex-mcp).
+	Declined []string `json:"declined"`
 	// RemoteControlAtStartup (claude only; other harnesses omit it) is
 	// remoteControlAtStartup in ~/.claude/settings.json: true, false or
 	// null when absent, not a boolean or unreadable.
@@ -309,7 +316,10 @@ func (e *env) doctor() *DoctorReport {
 	}
 
 	for _, h := range harness.All {
-		r.Harnesses = append(r.Harnesses, integrations[h.ID].report(e))
+		hr := integrations[h.ID].report(e)
+		hr.Declined = e.declinedOf(h.ID)
+		hr.Outdated = hr.Found && hr.Integrated && e.outdated(h.ID)
+		r.Harnesses = append(r.Harnesses, hr)
 	}
 
 	e.statusLineReport(r)
@@ -484,6 +494,28 @@ func (e *env) graphicalSession() bool {
 		}
 	}
 	return false
+}
+
+// declinedOf lists the changes of harness id the user declined
+// (Manifest.Declined).
+func (e *env) declinedOf(id string) []string {
+	out := []string{}
+	for _, c := range e.m.Declined {
+		if declinable[c] == id {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+// outdated reports whether integrate would create or change something for
+// harness id beyond what the user declined: integrate's own plan, so what
+// this OS and harness version get (no MCP on Windows, Codex's notify
+// program) is what counts. Reads files only, plus Codex's feature list
+// that the report already asked for.
+func (e *env) outdated(id string) bool {
+	cs, _ := e.planHarness(id, e.m.Declined)
+	return slices.ContainsFunc(cs, func(c *Change) bool { return c != nil && c.Action != "skip" })
 }
 
 // harnessReport is the item of harness id whose integration lives in t,

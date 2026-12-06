@@ -124,6 +124,8 @@ type env struct {
 	// Microsoft); nil reads as not WSL.
 	kernelRelease func() string
 	wslConfig     *wslConfigLookup // cached wslConfigPath
+	// codexModes caches codexMode ([mode, reason]), which may run Codex.
+	codexModes *[2]string
 
 	m     *Manifest
 	haveM bool
@@ -214,6 +216,7 @@ const (
 	noteNotApplied          = "not_applied"           // args: failed
 	noteDaemonReplaceFailed = "daemon_replace_failed" // args: running, version, error
 	noteLegacyDaemonStopped = "legacy_daemon_stopped" // args: addr
+	noteDeclined            = "declined"              // args: ids
 )
 
 // note records a Note. kv are its Args as key, value pairs; text names

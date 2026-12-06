@@ -118,8 +118,17 @@ var codexNotifyWhy = map[string]string{
 
 // codexMode decides how Codex is integrated: "hooks" (hooks.json plus the
 // features flag) or "notify" (the legacy notify program, turn-complete
-// only), with the reason (codexReason*) for "notify".
+// only), with the reason (codexReason*) for "notify". Decided once per run:
+// doctor's report and its outdated plan both ask.
 func (e *env) codexMode() (mode string, reason string) {
+	if e.codexModes == nil {
+		mode, reason := e.probeCodexMode()
+		e.codexModes = &[2]string{mode, reason}
+	}
+	return e.codexModes[0], e.codexModes[1]
+}
+
+func (e *env) probeCodexMode() (mode string, reason string) {
 	if cur, _ := readOptional(e.codexConfig()); cur != nil {
 		d := parseTOMLLines(cur)
 		if d.findKey("features", 0, d.firstHeader()) >= 0 {

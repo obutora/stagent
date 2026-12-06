@@ -39,6 +39,11 @@ type integrateOpts struct {
 	wslKeepRunning  bool
 	statusLine      bool
 	remove          []string
+	// decline / undecline are change ids of declinable to leave out from
+	// now on, or to stop leaving out (applied, they update
+	// Manifest.Declined).
+	decline   []string
+	undecline []string
 }
 
 // Removable integration names for --remove: the harnesses of the registry,
@@ -46,6 +51,18 @@ type integrateOpts struct {
 var removeIDs = append(harness.IDs(), "shell-wrapper", "service", "linger", "terminal", wslKeepRunningID, statusLineID)
 
 func (e *env) integrate(o integrateOpts) (*IntegrateResult, error) {
+	for _, id := range o.undecline {
+		if slices.Contains(o.decline, id) {
+			return nil, errors.New("cannot both decline and undecline " + id)
+		}
+		// Taking a decline back adds the change: plan its harness.
+		if h := declinable[id]; !slices.Contains(o.harness, h) {
+			o.harness = append(o.harness, h)
+		}
+	}
+	declined := slices.DeleteFunc(addUnique(slices.Clone(e.m.Declined), o.decline...), func(id string) bool {
+		return slices.Contains(o.undecline, id)
+	})
 	for _, h := range o.harness {
 		if slices.Contains(o.remove, h) {
 			return nil, errors.New("cannot both add and remove " + h)
@@ -82,7 +99,16 @@ func (e *env) integrate(o integrateOpts) (*IntegrateResult, error) {
 	noShell := false
 
 	for _, h := range o.harness {
-		many(h)(integrations[h].plan(e))
+		many(h)(e.planHarness(h, declined))
+	}
+	var left []string
+	for _, c := range changes {
+		if c.Declined {
+			left = append(left, c.ID)
+		}
+	}
+	if len(left) > 0 {
+		e.note(noteDeclined, "Left out because you declined them: {ids} (`stagent integrate --apply --undecline <id>` adds one).", "ids", strings.Join(left, ","))
 	}
 	if o.shellWrapper {
 		ts := e.shellAddTargets()
@@ -153,6 +179,9 @@ func (e *env) integrate(o integrateOpts) (*IntegrateResult, error) {
 	}
 	var failed []string
 	for _, c := range changes {
+		if c.Declined {
+			continue // applies nothing, by the user's choice
+		}
 		if c.apply == nil {
 			failed = append(failed, c.ID) // skip
 		} else if err := c.apply(); err != nil {
@@ -161,6 +190,7 @@ func (e *env) integrate(o integrateOpts) (*IntegrateResult, error) {
 		}
 	}
 	e.dropStaleRecords(removed)
+	e.m.Declined = declined
 	e.touchManifest()
 	manifestErr := e.saveManifest()
 	if manifestErr != nil {
@@ -175,6 +205,27 @@ func (e *env) integrate(o integrateOpts) (*IntegrateResult, error) {
 	r.Result = summarize(r.Changes, settled, manifestErr != nil, noShell)
 	r.Notes = e.notesOut()
 	return r, nil
+}
+
+// planHarness is integrate's plan of harness id with every change whose id
+// is in declined (one it would make, or fail to plan) turned into a
+// declined skip: what `integrate --harness <id>` shows, and what doctor's
+// outdated counts.
+func (e *env) planHarness(id string, declined []string) ([]*Change, error) {
+	cs, err := integrations[id].plan(e)
+	for i, c := range cs {
+		if c != nil && slices.Contains(declined, c.ID) {
+			cs[i] = declinedChange(c.ID, c.Target)
+		}
+	}
+	if te := (*targetError)(nil); errors.As(err, &te) && slices.Contains(declined, te.id) {
+		cs, err = append(cs, declinedChange(te.id, te.path)), nil
+	}
+	return cs, err
+}
+
+func declinedChange(id, path string) *Change {
+	return &Change{ID: id, Target: path, Action: "skip", Summary: "declined; left unchanged (`stagent integrate --apply --undecline " + id + "` adds it)", Declined: true}
 }
 
 // summarize is IntegrateResult.Result: nothing_to_do when a shell wrapper

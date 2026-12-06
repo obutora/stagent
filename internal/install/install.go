@@ -51,7 +51,7 @@ func mainWith(cmd string, args []string, stdout, stderr io.Writer, e *env) int {
 	fs.SetOutput(stderr)
 	jsonOut := fs.Bool("json", false, "print compact JSON")
 	var plan, apply, shellWrapper, service, linger, terminal, executionPolicy, wslKeepRunning, statusLine, uploads *bool
-	var harnesses, remove, level *string
+	var harnesses, remove, decline, undecline, level *string
 	switch cmd {
 	case "integrate":
 		plan = fs.Bool("plan", false, "show the changes without applying them (default)")
@@ -65,6 +65,8 @@ func mainWith(cmd string, args []string, stdout, stderr io.Writer, e *env) int {
 		wslKeepRunning = fs.Bool("wsl-keep-running", false, "keep WSL running when no Windows terminal or SSH connection uses it: [general] instanceIdleTimeout=-1 in .wslconfig (WSL; applies once WSL restarts)")
 		statusLine = fs.Bool("statusline", false, "show Claude Code's statusLine through `stagent statusline claude`, which measures the limit windows and runs the statusLine you had (settings.json of ~/.claude and $CLAUDE_CONFIG_DIR)")
 		remove = fs.String("remove", "", "comma-separated integrations to remove: "+strings.Join(removeIDs, ",")+" (linger, terminal, wsl-keep-running: only what stagent turned on or added)")
+		decline = fs.String("decline", "", "comma-separated changes to leave out, remembered with --apply until --undecline: "+strings.Join(declinableIDs, ","))
+		undecline = fs.String("undecline", "", "comma-separated declined changes to add again (plans their harness): "+strings.Join(declinableIDs, ","))
 	case "uninstall":
 		level = fs.String("level", "", "stop | unhook | purge")
 		uploads = fs.Bool("uploads", false, "also delete ~/.ssh-term/uploads (purge)")
@@ -109,7 +111,13 @@ func mainWith(cmd string, args []string, stdout, stderr io.Writer, e *env) int {
 		if o.remove, err = parseList(*remove, removeIDs); err != nil {
 			return fail(2, err)
 		}
-		if len(o.harness) == 0 && len(o.remove) == 0 && !o.shellWrapper && !o.service && !o.linger && !o.terminal && !o.executionPolicy && !o.wslKeepRunning && !o.statusLine {
+		if o.decline, err = parseList(*decline, declinableIDs); err != nil {
+			return fail(2, err)
+		}
+		if o.undecline, err = parseList(*undecline, declinableIDs); err != nil {
+			return fail(2, err)
+		}
+		if len(o.harness) == 0 && len(o.remove) == 0 && len(o.decline) == 0 && len(o.undecline) == 0 && !o.shellWrapper && !o.service && !o.linger && !o.terminal && !o.executionPolicy && !o.wslKeepRunning && !o.statusLine {
 			for _, h := range harness.All {
 				if e.findHarness(h.ID) != "" {
 					o.harness = append(o.harness, h.ID)

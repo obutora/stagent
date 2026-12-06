@@ -5240,7 +5240,7 @@ success (non-zero with `{"error": "..."}` on failure).
 |---|---|
 | `stagent install --json` | `{ok, version, layout{root, bin, run_dir, data_dir, data_on_network_fs}, replaced_daemon?, changes[], notes[{code, text, args?}]}` — creates directories and the manifest and completes an update (below); idempotent |
 | `stagent doctor --json` | `DoctorReport` |
-| `stagent integrate --json --plan\|--apply [--harness claude,codex,omp,pi,copilot,qwen,opencode,grok,antigravity] [--shell-wrapper] [--service] [--linger] [--terminal] [--execution-policy] [--wsl-keep-running] [--statusline] [--remove claude,codex,omp,pi,copilot,qwen,opencode,grok,antigravity,shell-wrapper,service,linger,terminal,wsl-keep-running,statusline]` | `{applied, result, login_shell, changes[{id, target, action (create\|modify\|delete\|skip), summary, diff, error?, error_code?}], notes[{code, text, args?}]}` |
+| `stagent integrate --json --plan\|--apply [--harness claude,codex,omp,pi,copilot,qwen,opencode,grok,antigravity] [--shell-wrapper] [--service] [--linger] [--terminal] [--execution-policy] [--wsl-keep-running] [--statusline] [--remove claude,codex,omp,pi,copilot,qwen,opencode,grok,antigravity,shell-wrapper,service,linger,terminal,wsl-keep-running,statusline] [--decline claude-mcp,codex-mcp] [--undecline claude-mcp,codex-mcp]` | `{applied, result, login_shell, changes[{id, target, action (create\|modify\|delete\|skip), summary, diff, error?, error_code?, declined?}], notes[{code, text, args?}]}` |
 | `stagent uninstall --json --level stop\|unhook\|purge [--uploads] [--linger]` | `{level, steps[{action, target, ok, error?}], removed[], failed[{path, reason, sessions[]}], remaining[]}` |
 | `stagent wsl-shutdown --json` | (WSL) runs `wsl.exe --shutdown`, which normally ends this command, see below |
 
@@ -5349,6 +5349,22 @@ server of that name that does not run stagent is the user's and stays;
 ours with another binary path is written again. Removing the harness takes
 ours out (and `mcpServers` when stagent created it).
 
+The MCP server is the agent's power to ask for work (ADR 0030), so the
+user may leave it out (since 0.31.1): `--decline claude-mcp,codex-mcp`
+turns those changes into `{action: "skip", diff: "", declined: true}` (no
+`error`; one `declined` note lists them) and, with `--apply`, remembers
+them in the manifest (`declined`), so every later `integrate` — plan or
+apply, from either app — skips them the same way and `doctor` neither
+counts them as `outdated` nor stops listing them (`harnesses[].declined`).
+A declined change appears only where integrate would otherwise create or
+change the target; declining leaves a server already in place as it is
+(`--remove` the harness takes it out). `--undecline <ids>` forgets them
+(with `--apply`) and plans their harness (`claude-mcp` → `claude`,
+`codex-mcp` → `codex`) even when `--harness` does not name it, so the
+server is added. Another id, or one id in both flags, is an error; with
+only `--decline` / `--undecline`, `integrate` plans no other harness.
+Declined changes do not make `applied` false.
+
 `--statusline` (since 0.19.0, #1559) makes Claude Code's statusLine
 `stagent statusline claude` (see "Command-line tools"), which measures
 the limit windows (see "Limit windows") and runs the statusLine the user
@@ -5399,6 +5415,8 @@ file. Its output, in both modes:
   change that fails while applying keeps its planned `action` and gets
   `error` / `error_code`. Files already in the wanted state produce no
   entry.
+  A change the user declined (`--decline`) is a `skip` with
+  `declined: true` and no `error`.
 - `error` is the raw message; `error_code` classifies it:
   `not_writable` (permission denied creating, writing or renaming),
   `read_only_fs` (read-only file system), `utf16_profile` (a PowerShell
@@ -5458,6 +5476,7 @@ code it does not know.
 | `not_applied` | `failed` | (`--apply`) the change ids that failed, comma-separated (`manifest: <error>` when the manifest could not be saved) |
 | `legacy_daemon_stopped` | `addr` | (`install`) a daemon of a version before 0.3.0 at `addr` was stopped; sessions it had keep running but are no longer listed |
 | `daemon_replace_failed` | `running`, `version`, `error` | (`install`) the running daemon (`running`) could not be replaced by this `version` |
+| `declined` | `ids` | the changes left out because the user declined them (`--decline`, or remembered in the manifest), comma-separated; `integrate --apply --undecline <id>` adds one |
 
 `--shell-wrapper` writes the wrapper block to `~/.bashrc` (when it exists
 or bash is the login shell), `$ZDOTDIR/.zshrc` (same for zsh), a fish file
@@ -5542,7 +5561,8 @@ in tmp when socket paths would be too long there.
   "harnesses": [
     {"id": "claude", "found": true, "path": "/usr/bin/claude", "version": "2.1.284",
      "config_path": "/home/u/.claude/settings.json", "integrated": true,
-     "hooks_supported": true, "notes": [], "remote_control_at_startup": null}
+     "hooks_supported": true, "notes": [], "outdated": false, "declined": [],
+     "remote_control_at_startup": null}
   ],
   "statusline": {"installed": true, "replaced": false, "user_status_line": true,
                  "files": [{"path": "/home/u/.claude/settings.json", "state": "relay"}]},
@@ -5640,6 +5660,19 @@ of the user's, never relayed) and `none`. `installed`: some file is
 `relay`. `replaced`: some file is `replaced`. `user_status_line`: the
 user has a statusLine of their own — the one the relay runs, or one
 `--statusline` would keep (`other`, `replaced`).
+
+`outdated` (since 0.31.1) is true when the harness is `found` and
+`integrated` and `integrate --harness <id>` would create or change
+something, other than what the user declined: typically after an update
+of stagent that hooks more events or adds the MCP server, or after one of
+stagent's elements was taken out by hand. It is integrate's own plan for
+this host, so what integrate never adds here (the MCP server on Windows,
+hooks where Codex has none and runs the notify program) never makes it
+true; a target integrate cannot plan does not either. A client offers
+`integrate --plan --harness <the outdated ids>` and applies what the user
+accepts. `declined` lists the change ids of the harness the user declined
+(`integrate --decline`, kept in the manifest): `claude-mcp` for claude,
+`codex-mcp` for codex, `[]` otherwise.
 
 The `claude` item (only it; the others omit the key) has
 `remote_control_at_startup`: the value of `remoteControlAtStartup` in the
@@ -6326,7 +6359,8 @@ other harnesses' children are not read. `stagent integrate` installs
 Claude Code's `SubagentStop` and Codex's `SubagentStart` and
 `SubagentStop` hooks (since 0.31.0); a harness integrated before keeps
 ending its turns early until `stagent integrate --apply` runs again and
-the agent restarts. Outside stagent sessions nothing is held back.
+the agent restarts (`doctor` reports such a harness `outdated`). Outside
+stagent sessions nothing is held back.
 
 ### Questions
 

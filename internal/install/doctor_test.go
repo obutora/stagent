@@ -441,3 +441,98 @@ func TestDoctorHoldsNoToken(t *testing.T) {
 		t.Fatalf("doctor report holds a token: %s", b)
 	}
 }
+
+func harnessByID(r *DoctorReport, id string) HarnessReport {
+	for _, h := range r.Harnesses {
+		if h.ID == id {
+			return h
+		}
+	}
+	return HarnessReport{}
+}
+
+// A found harness set up by an earlier stagent is outdated when integrate
+// would add something to it now (a hook event added since, the MCP server
+// where the host takes delegations), except what the user declined; what
+// integrate never adds on this OS does not count.
+func TestDoctorOutdated(t *testing.T) {
+	dropStopFailure := func(t *testing.T, te *testEnv) {
+		d, err := parseJSONDoc([]byte(readFile(t, te.claudeSettings())))
+		if err != nil {
+			t.Fatal(err)
+		}
+		d.root.get("hooks").del("StopFailure")
+		writeFile(t, te.claudeSettings(), string(d.encode()))
+	}
+	for _, c := range []struct {
+		name     string
+		goos     string
+		found    bool
+		declined []string
+		// then changes the integrated host into an older one.
+		then         func(t *testing.T, te *testEnv)
+		wantOutdated bool
+	}{
+		{"current", "linux", true, nil, nil, false},
+		{"hook event added since", "linux", true, nil, dropStopFailure, true},
+		{"no MCP server", "linux", true, nil, func(t *testing.T, te *testEnv) { removeAll(t, te.claudeJSON()) }, true},
+		{"no MCP server, declined", "linux", true, []string{claudeMCPID}, func(t *testing.T, te *testEnv) { removeAll(t, te.claudeJSON()) }, false},
+		{"declined, hook event added since", "linux", true, []string{claudeMCPID}, dropStopFailure, true},
+		{"Windows has no MCP server", "windows", true, nil, nil, false},
+		{"Windows, hook event added since", "windows", true, nil, dropStopFailure, true},
+		{"not found", "linux", false, nil, dropStopFailure, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			te := newTestEnv(t, c.goos)
+			if c.found {
+				te.bins["claude"] = "/usr/bin/claude"
+			}
+			te.integrate(t, integrateOpts{apply: true, harness: []string{wire.HarnessClaude}, decline: c.declined})
+			if c.then != nil {
+				c.then(t, te)
+			}
+			te.reload()
+			h := harnessByID(te.doctor(), wire.HarnessClaude)
+			if !h.Integrated || h.Outdated != c.wantOutdated {
+				t.Fatalf("integrated = %v, outdated = %v, want outdated %v", h.Integrated, h.Outdated, c.wantOutdated)
+			}
+			want := c.declined
+			if want == nil {
+				want = []string{}
+			}
+			if !slices.Equal(h.Declined, want) {
+				t.Fatalf("declined = %q, want %q", h.Declined, want)
+			}
+		})
+	}
+}
+
+// A Codex without hooks is integrated through the notify program: no
+// hooks.json makes it outdated, and doctor asks Codex for its features
+// once.
+func TestDoctorOutdatedCodexNotify(t *testing.T) {
+	te := newTestEnv(t, "linux")
+	te.bins["codex"] = "/usr/bin/codex"
+	te.run.respond = func(name string, args []string) (string, error) {
+		if name == "/usr/bin/codex" && strings.Join(args, " ") == "features list" {
+			return "apps  stable  true\n", nil
+		}
+		return "", nil
+	}
+	te.integrate(t, integrateOpts{apply: true, harness: []string{wire.HarnessCodex}})
+	te.reload()
+	te.run.calls = nil
+	h := harnessByID(te.doctor(), wire.HarnessCodex)
+	if !h.Integrated || h.HooksSupported || h.Outdated {
+		t.Fatalf("codex = %+v", h)
+	}
+	n := 0
+	for _, c := range te.run.calls {
+		if c == "/usr/bin/codex features list" {
+			n++
+		}
+	}
+	if n != 1 {
+		t.Fatalf("doctor ran `codex features list` %d times", n)
+	}
+}

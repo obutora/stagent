@@ -2,6 +2,7 @@ package install
 
 import (
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 
@@ -74,5 +75,55 @@ func TestNoMCPServerOnWindows(t *testing.T) {
 		if c.ID == claudeMCPID || c.ID == codexMCPID {
 			t.Fatalf("change %s on Windows", c.ID)
 		}
+	}
+}
+
+// A declined MCP server is left out by every later integrate, plan or
+// apply, and doctor neither counts it as outdated nor forgets it, until
+// --undecline adds it; --decline without --apply remembers nothing.
+func TestDeclineMCPServerRoundTrip(t *testing.T) {
+	te := newTestEnv(t, "linux")
+	te.bins["claude"] = "/usr/bin/claude"
+	r := te.integrate(t, integrateOpts{apply: true, harness: []string{wire.HarnessClaude}, decline: []string{claudeMCPID}})
+	if c := changeByID(r, claudeMCPID); c == nil || !c.Declined || c.Action != "skip" || c.Diff != "" {
+		t.Fatalf("claude-mcp change = %+v", c)
+	}
+	if !r.Applied || r.Result != resultOK || len(notesWith(r.Notes, noteDeclined)) != 1 {
+		t.Fatalf("applied = %v, result = %s, notes = %+v", r.Applied, r.Result, r.Notes)
+	}
+	if exists(te.claudeJSON()) || !strings.Contains(readFile(t, te.claudeSettings()), "hook claude") {
+		t.Fatal("declined MCP server written, or hooks not")
+	}
+
+	r = te.integrate(t, integrateOpts{harness: []string{wire.HarnessClaude}})
+	if c := changeByID(r, claudeMCPID); c == nil || !c.Declined {
+		t.Fatalf("a later plan shows claude-mcp as %+v", c)
+	}
+	te.reload()
+	if h := harnessByID(te.doctor(), wire.HarnessClaude); h.Outdated || !slices.Equal(h.Declined, []string{claudeMCPID}) {
+		t.Fatalf("doctor claude = %+v", h)
+	}
+
+	te.integrate(t, integrateOpts{decline: []string{codexMCPID}})
+	te.reload()
+	if !slices.Equal(te.m.Declined, []string{claudeMCPID}) {
+		t.Fatalf("a plan changed the declined changes: %q", te.m.Declined)
+	}
+
+	r = te.integrate(t, integrateOpts{apply: true, undecline: []string{claudeMCPID}})
+	if c := changeByID(r, claudeMCPID); c == nil || c.Action != "create" {
+		t.Fatalf("undecline: claude-mcp change = %+v", c)
+	}
+	if !strings.Contains(readFile(t, te.claudeJSON()), `"mcp"`) {
+		t.Fatal("MCP server not added after undecline")
+	}
+	te.reload()
+	if h := harnessByID(te.doctor(), wire.HarnessClaude); h.Outdated || len(h.Declined) != 0 {
+		t.Fatalf("doctor claude after undecline = %+v", h)
+	}
+
+	te.reload()
+	if _, err := te.env.integrate(integrateOpts{decline: []string{codexMCPID}, undecline: []string{codexMCPID}}); err == nil {
+		t.Fatal("declining and undeclining one change at once succeeded")
 	}
 }

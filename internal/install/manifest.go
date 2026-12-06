@@ -39,6 +39,10 @@ type Manifest struct {
 	// added stagent to (noWarnProcesses, macOS). `integrate --remove
 	// terminal` and `uninstall --level unhook` take out only that entry.
 	TerminalNoWarn []TerminalEntry `json:"terminal_no_warn,omitempty"`
+	// Declined are the change ids the user left out with `integrate
+	// --decline` (declinable): every integrate skips them and doctor's
+	// outdated does not count them, until `integrate --undecline`.
+	Declined []string `json:"declined,omitempty"`
 }
 
 // LayoutInfo is the part of the layout the app shows and the uninstaller

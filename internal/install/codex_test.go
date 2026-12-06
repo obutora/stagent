@@ -262,6 +262,7 @@ func TestCodexNotifyFallbackAddsAndRemovesOurLine(t *testing.T) {
 
 func codexHarness(t *testing.T, te *testEnv) HarnessReport {
 	t.Helper()
+	te.reload() // a doctor run of its own
 	for _, h := range te.doctor().Harnesses {
 		if h.ID == wire.HarnessCodex {
 			return h
@@ -326,6 +327,7 @@ func TestCodexFeaturesListDecidesSupport(t *testing.T) {
 		t.Fatalf("mode = %s (%s)", mode, reason)
 	}
 	te.run.respond = func(string, []string) (string, error) { return "hooks  stable  false\n", nil }
+	te.reload()
 	if mode, _ := te.codexMode(); mode != "hooks" {
 		t.Fatalf("mode = %s", mode)
 	}

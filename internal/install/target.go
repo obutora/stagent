@@ -26,6 +26,10 @@ type Change struct {
 	// ErrorCode classifies Error for the app (errorCode).
 	ErrorCode string `json:"error_code,omitempty"`
 
+	// Declined: a change the user declined (`integrate --decline`, kept in
+	// Manifest.Declined), shown as a skip that applies nothing.
+	Declined bool `json:"declined,omitempty"`
+
 	apply func() error // nil for skip
 }
 

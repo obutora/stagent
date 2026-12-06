@@ -153,6 +153,7 @@ func (te *testEnv) reload() {
 	te.notes = nil
 	te.dirty = false
 	te.ps = nil
+	te.codexModes = nil
 	te.loadManifest()
 }
 
