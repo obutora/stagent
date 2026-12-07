@@ -20,8 +20,10 @@ const (
 	StateExited        = "exited"
 )
 
-// Where a state came from, highest priority first.
+// Where a state came from, highest priority first (a process exit beats
+// them all).
 const (
+	SourceProgram  = "program"  // the program's own report (OSC 7501)
 	SourceHook     = "hook"     // harness hook (structured)
 	SourceTerminal = "terminal" // OSC 9/99/777 notification, BEL
 	SourceActivity = "activity" // output activity / quiescence
@@ -84,12 +86,17 @@ type Session struct {
 	// any does, the agent's turn is not over: state stays working
 	// (state_source hook) and no turn_complete notification comes; it
 	// comes when the last child is done and the agent took no turn of
-	// its own for it. Non-zero only with state working.
-	ChildrenWorking int   `json:"children_working,omitempty"`
-	Cols            int   `json:"cols"`
-	Rows            int   `json:"rows"`
-	StartedAt       int64 `json:"started_at"`       // unix ms
-	LastActivityAt  int64 `json:"last_activity_at"` // unix ms, last PTY output
+	// its own for it. With state_source program it is how many child
+	// records (Program.Children) work. Non-zero only with state working.
+	ChildrenWorking int `json:"children_working,omitempty"`
+	// Program is the records the session's programs reported (OSC 7501;
+	// omitted: none). A session with one is listed among the host's agents
+	// even when it runs no harness.
+	Program        *ProgramStatus `json:"program,omitempty"`
+	Cols           int            `json:"cols"`
+	Rows           int            `json:"rows"`
+	StartedAt      int64          `json:"started_at"`       // unix ms
+	LastActivityAt int64          `json:"last_activity_at"` // unix ms, last PTY output
 	// LastLocalInputAt is when a terminal on the host last typed anything
 	// into the session, unix ms: the passthrough session's own terminal or
 	// a `stagent attach` (session.input with local); 0 (omitted) until one
@@ -130,6 +137,20 @@ type Session struct {
 	// session lives, across its own restarts; apps show it in place of
 	// any title.
 	Nickname string `json:"nickname,omitempty"`
+	// NicknameAuto: the daemon gave Nickname from the session's first
+	// prompt (naming.auto; omitted: the user gave it, or none). Any
+	// session.set_nickname clears it.
+	NicknameAuto bool `json:"nickname_auto,omitempty"`
+	// Muted: the user muted the session (session.set_muted; omitted: not
+	// muted). The daemon raises no notification about it, neither in-app
+	// nor pushed, and keeps it while the session lives, across its own
+	// restarts.
+	Muted bool `json:"muted,omitempty"`
+	// LastTool is the newest tool call of the agent's transcript as one
+	// line, the tool and its summary ("Edit src/Pricing.svelte"; omitted:
+	// none yet this turn), which the daemon reads while an app watches
+	// and the agent works or waits on the user. A new prompt drops it.
+	LastTool string `json:"last_tool,omitempty"`
 	// LimitStop is the limit stop the agent's last turn ended on (omitted:
 	// none): set when the daemon finds it, dropped by the
 	// next prompt. Resume is the session's booked resume at reset, or how
@@ -140,6 +161,26 @@ type Session struct {
 	// delegation (ADR 0030; omitted: none). The daemon sets it on the
 	// delegation's child session only; what a holder sends is ignored.
 	DelegatedBy *DelegatedBy `json:"delegated_by,omitempty"`
+	// EndsAt is when the session's booked end comes (unix ms, host clock;
+	// omitted: none), set by session.end_later and dropped by
+	// session.end_cancel: the app closed it and can still take that back.
+	// Apps list it as closed until then. See PROTOCOL.md "Closing with
+	// undo".
+	EndsAt int64 `json:"ends_at,omitempty"`
+	// Ports are the TCP ports the session's program and its descendants
+	// listen on (omitted: none), which the daemon finds while an app
+	// watches (PROTOCOL.md "Listening ports").
+	Ports []Port `json:"ports,omitempty"`
+}
+
+// Port is a TCP port a session's process tree listens on: Host is the
+// address an SSH direct-tcpip channel reaches it at — "127.0.0.1" when it
+// listens on the IPv4 loopback or every IPv4 address, else "::1" when on
+// the IPv6 loopback or every IPv6 address, else the one address it
+// listens on.
+type Port struct {
+	Port int    `json:"port"`
+	Host string `json:"host"`
 }
 
 // Question is a choice question an agent asked through its question tool
@@ -486,6 +527,9 @@ type Config struct {
 	// wrappers) end the program with its terminal unless STAGENT_HANDOFF
 	// says otherwise.
 	DisableHandoff bool `json:"disable_handoff"`
+	// DisableShellBrowser leaves BROWSER of new kept shells as it is,
+	// instead of pointing it at `stagent open` (since 0.32.0).
+	DisableShellBrowser bool `json:"disable_shell_browser"`
 	// Repos holds settings per source checkout (元のチェックアウト), keyed
 	// by its canonical path (task.Canonical).
 	Repos map[string]RepoConfig `json:"repos,omitempty"`
@@ -504,6 +548,20 @@ type Config struct {
 	WorktreeRepos []string `json:"worktree_repos,omitempty"`
 	// Usage configures how the limit windows (上限の枠) are measured.
 	Usage UsageConfig `json:"usage"`
+	// Resume decides how kept shells come back after the host restarts
+	// (再開の規則; ResumeConfig).
+	Resume ResumeConfig `json:"resume"`
+	// Naming decides whether sessions get a nickname from their first
+	// prompt (NamingConfig).
+	Naming NamingConfig `json:"naming"`
+}
+
+// NamingConfig is config.json's naming: Auto (default true) gives a
+// session with no nickname one from its agent's first prompt, its first
+// line clipped to 40 characters (Session.nickname_auto). A nickname the
+// user gave is never replaced.
+type NamingConfig struct {
+	Auto *bool `json:"auto,omitempty"`
 }
 
 // UsageConfig configures the measuring of the limit windows.
@@ -547,6 +605,10 @@ type NotifyConfig struct {
 	DebounceMs int `json:"debounce_ms"`
 	// DigestWindowMs: notifications within this window fold into one digest.
 	DigestWindowMs int `json:"digest_window_ms"`
+	// CommandAfterS: a shell command (OSC 133 C … D) that ran this many
+	// seconds or longer notifies when it ends, like a program's done or
+	// error (since 0.32.0). 0 means the default, 60; negative never.
+	CommandAfterS int `json:"command_after_s"`
 	// HostLabel prefixes the title of every push so the user can tell the
 	// hosts apart; empty means the host name (no default is filled in).
 	HostLabel string `json:"host_label"`
@@ -591,6 +653,9 @@ type NotifyReasons struct {
 	// Delegation: a coding agent's delegation request arriving (default
 	// true; ReasonDelegation).
 	Delegation *bool `json:"delegation,omitempty"`
+	// Failed: a turn_complete at level warn, a program that reported an
+	// error (default: as TurnComplete).
+	Failed *bool `json:"failed,omitempty"`
 }
 
 // NotifyReasons.Exited values.
@@ -707,6 +772,9 @@ func (c Config) WithDefaults() Config {
 	if c.Notify.DigestWindowMs <= 0 {
 		c.Notify.DigestWindowMs = 5000
 	}
+	if c.Notify.CommandAfterS == 0 {
+		c.Notify.CommandAfterS = 60
+	}
 	if c.Notify.Lang == "" {
 		c.Notify.Lang = LangEn
 	}
@@ -731,6 +799,12 @@ func (c Config) WithDefaults() Config {
 	}
 	if nr.Exited == "" {
 		nr.Exited = ExitedError
+	}
+	if nr.Failed == nil {
+		nr.Failed = new(*nr.TurnComplete)
+	}
+	if c.Naming.Auto == nil {
+		c.Naming.Auto = new(true)
 	}
 	r := &c.Retention
 	if r.EventsDays <= 0 {

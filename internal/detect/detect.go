@@ -1,11 +1,13 @@
 // Package detect derives a session state from its terminal output alone:
-// desktop-notification escapes (OSC 9, OSC 777;notify, OSC 99) and BEL mean
-// the program wants the user, output means it is working, and silence for
-// IdleAfter means it is idle. It reports transitions only and runs no timer
-// while nothing can change.
+// the program's own status reports (OSC 7501) say what it does, and beat
+// everything below; desktop-notification escapes (OSC 9, OSC 777;notify,
+// OSC 99) and BEL mean the program wants the user, output means it is
+// working, and silence for IdleAfter means it is idle. It reports
+// transitions only and runs no timer while nothing can change.
 package detect
 
 import (
+	"bytes"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -18,6 +20,14 @@ type Notification struct {
 	Title string
 	Body  string
 	Bell  bool // a bare BEL rather than an OSC notification
+}
+
+// Command is a shell command that ended: OSC 133 ; C started it and OSC
+// 133 ; D ended it (the shell's prompt marks).
+type Command struct {
+	Exit     int  // its exit code, when HasExit
+	HasExit  bool // D carried a numeric exit code
+	Duration time.Duration
 }
 
 // Timer is the subset of *time.Timer the detector uses.
@@ -53,7 +63,21 @@ type Config struct {
 	OnState func(state, source string)
 	// OnNotify receives every notification the program emitted.
 	OnNotify func(Notification)
-	Clock    Clock // default: real time
+	// OnProgram receives the program status records after each change
+	// (nil: none left).
+	OnProgram func(*wire.ProgramStatus)
+	// Reply writes the terminal's answer to a query the program sent (the
+	// OSC 7501 feature query) to the program's input; nil: unanswered.
+	Reply func([]byte)
+	// OnResume receives the body of every OSC 7577 report (Program Resume
+	// Protocol) the parser held whole, under the detector's lock: it must
+	// not block, and body is its own.
+	OnResume func(body []byte)
+	// OnCommand receives each shell command that ended (OSC 133 C … D).
+	// A prompt (A) without a D, a full reset and the process's exit drop
+	// the command unreported.
+	OnCommand func(Command)
+	Clock     Clock // default: real time
 }
 
 // Detector is the output-derived state machine of one session. States:
@@ -71,18 +95,29 @@ type Config struct {
 //   - OSC 9 / 777;notify / 99, or BEL outside a string sequence →
 //     notification + waiting_input.
 //   - Exited → exited, final.
+//
+// Program status records (OSC 7501) the program reported override those
+// states but exited (program.go: programRecords.sessionState); with none
+// left, the states above apply again.
 type Detector struct {
-	mu         sync.Mutex
-	cfg        Config
-	idleAfter  time.Duration
-	state      string
-	source     string
-	awaitInput bool
-	lastOutput time.Time
-	timer      Timer
-	armed      bool
-	lastBell   time.Time
-	p          parser
+	mu        sync.Mutex
+	cfg       Config
+	idleAfter time.Duration
+	// state and source are the output-derived state; shown and
+	// shownSource the state last reported (OnState), the records' when
+	// they make one.
+	state, source      string
+	shown, shownSource string
+	prog               programRecords
+	awaitInput         bool
+	lastOutput         time.Time
+	// cmdStart: when the shell command running now started (OSC 133 C),
+	// zero while none.
+	cmdStart time.Time
+	timer    Timer
+	armed    bool
+	lastBell time.Time
+	p        parser
 	// redrawUntil: unix ns until which output starts no work (Resized).
 	// Atomic so that the holder can mark a resize under its own lock,
 	// which the state callbacks take after the detector's.
@@ -98,7 +133,9 @@ func New(cfg Config) *Detector {
 	if cfg.IdleAfter <= 0 {
 		cfg.IdleAfter = 3 * time.Second
 	}
-	d := &Detector{cfg: cfg, idleAfter: cfg.IdleAfter, state: wire.StateWorking, source: wire.SourceActivity}
+	d := &Detector{cfg: cfg, idleAfter: cfg.IdleAfter, state: wire.StateWorking, source: wire.SourceActivity,
+		shown: wire.StateWorking, shownSource: wire.SourceActivity}
+	d.p.resume = cfg.OnResume
 	d.mu.Lock()
 	d.lastOutput = cfg.Clock.Now()
 	d.arm()
@@ -110,7 +147,7 @@ func New(cfg Config) *Detector {
 func (d *Detector) State() (state, source string) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	return d.state, d.source
+	return d.shown, d.shownSource
 }
 
 // SetIdleAfter changes the quiet period (the daemon's idle_after_ms).
@@ -124,12 +161,13 @@ func (d *Detector) SetIdleAfter(v time.Duration) {
 }
 
 // Feed processes a chunk of program output. Escape sequences may be split
-// across chunks. A chunk of DEC private mode sets and resets and key
-// modifier options only (`CSI ? Pm h/l`, `CSI > Pp;Pv m`) changes nothing
-// on screen and is not work: Oh My Pi on Windows re-enables bracketed
-// paste every second while it waits, and Antigravity CLI bracketed paste
-// and modifyOtherKeys every 2.1 s. Neither is output within redrawGrace of
-// a resize (notifications in it still count).
+// across chunks. A chunk of DEC private mode sets and resets, key
+// modifier options and program status reports only (`CSI ? Pm h/l`, `CSI
+// > Pp;Pv m`, `OSC 7501 ; … ST`) changes nothing on screen and is not
+// work: Oh My Pi on Windows re-enables bracketed paste every second while
+// it waits, Antigravity CLI bracketed paste and modifyOtherKeys every
+// 2.1 s, and `stagent status` writes a report alone. Neither is output
+// within redrawGrace of a resize (notifications in it still count).
 func (d *Detector) Feed(b []byte) {
 	if len(b) == 0 {
 		return
@@ -139,8 +177,8 @@ func (d *Detector) Feed(b []byte) {
 	if d.state == wire.StateExited {
 		return
 	}
-	d.p.feed(b, d.notified)
-	if onlyModeChanges(b) {
+	d.p.feed(b, d)
+	if drawsNothing(b) {
 		return
 	}
 	now := d.cfg.Clock.Now()
@@ -158,11 +196,28 @@ func (d *Detector) Feed(b []byte) {
 	}
 }
 
-// onlyModeChanges reports whether b consists of whole `CSI ? Pm h` / `CSI
-// ? Pm l` sequences (DEC private modes) and `CSI > Pp ; Pv m` ones (the
-// key modifier options, XTMODKEYS) and nothing else.
-func onlyModeChanges(b []byte) bool {
+// drawsNothing reports whether b consists of whole `CSI ? Pm h` / `CSI ?
+// Pm l` sequences (DEC private modes), `CSI > Pp ; Pv m` ones (the key
+// modifier options, XTMODKEYS) and `OSC 7501 ; … ST` ones (program status)
+// and nothing else.
+func drawsNothing(b []byte) bool {
 	for len(b) > 0 {
+		if bytes.HasPrefix(b, []byte("\x1b]7501;")) {
+			// Up to its ST: BEL or ESC \.
+			rest := b[2:]
+			end := bytes.IndexAny(rest, "\x07\x1b")
+			switch {
+			case end < 0:
+				return false
+			case rest[end] == 0x07:
+				b = rest[end+1:]
+			case end+1 < len(rest) && rest[end+1] == '\\':
+				b = rest[end+2:]
+			default:
+				return false
+			}
+			continue
+		}
 		if len(b) < 4 || b[0] != 0x1b || b[1] != '[' || (b[2] != '?' && b[2] != '>') {
 			return false
 		}
@@ -196,11 +251,25 @@ func (d *Detector) Input() {
 	d.mu.Unlock()
 }
 
-// Exited moves to the final state exited.
+// Seen records that the user typed into the session: they saw what the
+// done and error records said, which go.
+func (d *Detector) Seen() {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.state != wire.StateExited && d.prog.seen() {
+		d.programChanged()
+	}
+}
+
+// Exited moves to the final state exited. The working and blocked records
+// go with the process; done and error ones stay to be seen.
 func (d *Detector) Exited() {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	d.disarm()
+	if d.state != wire.StateExited && d.prog.promptOrExit() {
+		d.publishProgram()
+	}
 	d.set(wire.StateExited, wire.SourceProcess)
 }
 
@@ -234,8 +303,89 @@ func (d *Detector) set(state, source string) {
 	if state != wire.StateWorking {
 		d.disarm()
 	}
+	d.report()
+}
+
+// report tells the state the session shows when it changed: exited, else
+// the program records' state, else the output-derived one.
+func (d *Detector) report() {
+	state, source := d.state, d.source
+	if state != wire.StateExited {
+		if st := d.prog.sessionState(); st != "" {
+			state, source = st, wire.SourceProgram
+		}
+	}
+	if state == d.shown && source == d.shownSource {
+		return
+	}
+	d.shown, d.shownSource = state, source
 	if d.cfg.OnState != nil {
 		d.cfg.OnState(state, source)
+	}
+}
+
+// publishProgram hands the records to OnProgram.
+func (d *Detector) publishProgram() {
+	if d.cfg.OnProgram != nil {
+		d.cfg.OnProgram(d.prog.status())
+	}
+}
+
+// programChanged publishes the records and the state they make.
+func (d *Detector) programChanged() {
+	d.publishProgram()
+	d.report()
+}
+
+// sink: what the parser found in the output (d.mu held).
+
+func (d *Detector) programReport(r programReport) {
+	if d.prog.apply(r, d.cfg.Clock.Now()) {
+		d.programChanged()
+	}
+}
+
+func (d *Detector) programQuery() {
+	if d.cfg.Reply != nil {
+		d.cfg.Reply([]byte(programReply))
+	}
+}
+
+func (d *Detector) conEmuProgress(st, pct int) {
+	if d.prog.conEmuProgress(st, pct, d.cfg.Clock.Now()) {
+		d.programChanged()
+	}
+}
+
+func (d *Detector) promptStart() {
+	d.cmdStart = time.Time{}
+	if d.prog.promptOrExit() {
+		d.programChanged()
+	}
+}
+
+func (d *Detector) commandStart() {
+	d.cmdStart = d.cfg.Clock.Now()
+}
+
+func (d *Detector) commandEnd(code int, ok bool) {
+	if d.cmdStart.IsZero() {
+		return
+	}
+	c := Command{HasExit: ok, Duration: d.cfg.Clock.Now().Sub(d.cmdStart)}
+	if ok {
+		c.Exit = code
+	}
+	d.cmdStart = time.Time{}
+	if d.cfg.OnCommand != nil {
+		d.cfg.OnCommand(c)
+	}
+}
+
+func (d *Detector) fullReset() {
+	d.cmdStart = time.Time{}
+	if d.prog.reset() {
+		d.programChanged()
 	}
 }
 

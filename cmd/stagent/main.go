@@ -18,6 +18,8 @@ import (
 	"github.com/obutora/stagent/internal/hook"
 	"github.com/obutora/stagent/internal/install"
 	"github.com/obutora/stagent/internal/loginenv"
+	"github.com/obutora/stagent/internal/openurl"
+	"github.com/obutora/stagent/internal/progstatus"
 	"github.com/obutora/stagent/internal/schedagent"
 	"github.com/obutora/stagent/internal/statusline"
 	"github.com/obutora/stagent/internal/task"
@@ -43,6 +45,9 @@ const usage = `usage: stagent <command> [args]
                       (JSON lines on stdout)
   hook <harness> [event]
                       entry point for harness hooks (reads the payload on stdin)
+  status [--id ID] [--kind K] [--progress N] [--app NAME] [--title T] <state> [msg]
+                      write a program status report (OSC 7501) for this terminal:
+                      idle | working | done | blocked | error | clear
   statusline claude   Claude Code's statusLine (integrate --statusline): runs the
                       statusLine you had and sends the limit windows to the daemon
   delegate [flags] [--] <task…> | show <id> | list
@@ -50,6 +55,9 @@ const usage = `usage: stagent <command> [args]
                       start another agent on <task> (ADR 0030), read a request
   mcp                 MCP stdio server with delegate_task and delegation_status
                       (integrate registers it with claude and codex)
+  open URL            open an http(s) URL in the browser of the machine the app
+                      runs on (kept shells' BROWSER); the app forwards a
+                      localhost URL's port first
   install             create the layout and manifest (after the binary is placed)
   integrate           plan or apply harness hooks, shell wrappers, login service,
                       Claude's statusLine relay,
@@ -106,10 +114,14 @@ func dispatch(args []string) int {
 		return follow.Main(rest)
 	case "hook":
 		return hook.Main(rest)
+	case "status":
+		return progstatus.Main(rest)
 	case "statusline":
 		return statusline.Main(rest)
 	case "delegate":
 		return delegate.Main(rest)
+	case "open":
+		return openurl.Main(rest)
 	case "mcp":
 		return delegate.MCPMain(rest)
 	case "install", "integrate", "uninstall", "doctor", "wsl-shutdown":

@@ -33,6 +33,9 @@ type session struct {
 	pendingSince time.Time
 
 	lastTerminal time.Time // rate limit of holder.notify
+	// lastFinished: rate limit of the notifications of programs that
+	// finished (programFinishedLocked).
+	lastFinished time.Time
 
 	// base is the harness the session registered with. A session started
 	// as another program (a shell) is promoted by hooks to the agent that
@@ -89,6 +92,13 @@ type session struct {
 	pushGen       int
 	pushed        bool
 	pushFromHook  bool
+	// named: the session's nickname is settled (nicknames.go): a prompt
+	// gave one, or the user set or removed one.
+	named bool
+	// toolRead is the size of the transcript when lasttool.go last read
+	// it for Session.last_tool, and toolPath the transcript read.
+	toolRead int64
+	toolPath string
 
 	// Tasks (tasks.go): taskWant is the task_id the holder was started
 	// with, cwd the session's cwd made canonical (task.CanonicalPath).
@@ -99,6 +109,8 @@ type session struct {
 	// (sessionend.go): a hangup there is a hangup when the holder reports
 	// the exit it caused.
 	endSignal string
+	// endTimer ends the session at Session.EndsAt (endlater.go).
+	endTimer *time.Timer
 
 	// promptAt is when the session's agent last had a prompt submitted
 	// (its prompt hook; unix ms by Options.Now): the send gate's newer
@@ -118,6 +130,7 @@ func (s *session) stopTimers() {
 	}
 	s.gone, s.remove, s.debounce, s.graceTimers = nil, nil, nil, nil
 	s.stopReplyIdle()
+	s.stopEndLater()
 	if s.childWake != nil {
 		s.childWake.Stop()
 		s.childWake = nil
@@ -185,8 +198,11 @@ func (d *Daemon) holderRegister(cs *connState, ws wire.Session) (wire.HolderRegi
 		}
 		// The nickname is the daemon's; the holder only mirrors it.
 		held := ws.Nickname
-		ws.Nickname = s.s.Nickname
-		ws.LimitStop, ws.Resume = s.s.LimitStop, s.s.Resume
+		ws.Nickname, ws.NicknameAuto, ws.Muted = s.s.Nickname, s.s.NicknameAuto, s.s.Muted
+		ws.LastTool = s.s.LastTool
+		ws.LimitStop, ws.Resume, ws.EndsAt = s.s.LimitStop, s.s.Resume, s.s.EndsAt
+		// The ports are the daemon's too (ports.go).
+		ws.Ports = s.s.Ports
 		state, source := s.s.State, s.s.StateSource
 		s.s = ws
 		s.s.State, s.s.StateSource, s.s.StateSince = state, source, s.since.At
@@ -210,19 +226,26 @@ func (d *Daemon) holderRegister(cs *connState, ws wire.Session) (wire.HolderRegi
 		return res, nil
 	}
 	// A session that was taken for lost and registers again is the same
-	// session: it keeps its nickname.
+	// session: it keeps its nickname, whether that is settled, and its
+	// muting.
 	held, nick := ws.Nickname, d.nicknames[ws.ID]
+	auto := nick != "" && d.autoNamed[ws.ID]
+	settled, muted := d.settled[ws.ID], d.muted[ws.ID]
 	if old := d.sessions[ws.ID]; old != nil {
 		old.stopTimers()
 		if nick == "" {
-			nick = old.s.Nickname
+			nick, auto = old.s.Nickname, old.s.NicknameAuto
 		}
+		settled, muted = settled || old.named, muted || old.s.Muted
 	}
 	s := &session{s: ws, holder: cs, base: ws.Harness, taskWant: ws.TaskID, cwd: cwd}
 	s.s.TaskID = d.taskOfLocked(s)
 	s.s.DelegatedBy = d.delegatedByLocked(ws.ID)
-	s.s.Nickname = nick
-	d.storeNicknameLocked(ws.ID, nick)
+	s.s.Nickname, s.s.NicknameAuto, s.named = nick, auto, settled || nick != ""
+	s.s.Muted, s.s.LastTool = muted, ""
+	d.storeNicknameLocked(ws.ID, nick, auto)
+	d.storeSettledLocked(ws.ID, s.named)
+	d.storeMutedLocked(ws.ID, muted)
 	s.s.LimitStop, s.s.Resume = d.resumeFieldsLocked(ws.ID)
 	// Its chat message from before a daemon restart is on the phone:
 	// resolved when the session settles.
@@ -235,7 +258,10 @@ func (d *Daemon) holderRegister(cs *connState, ws wire.Session) (wire.HolderRegi
 	s.since = stateSince{At: d.opts.Now().UnixMilli()}
 	s.s.StateSince = s.since.At
 	s.logged = s.s.State
+	s.s.Ports = nil // the daemon's (ports.go), whatever the holder sent
 	d.sessions[ws.ID] = s
+	d.startPortsLocked()
+	d.startToolsLocked()
 	d.adoptAgentLocked(s)
 	if held != s.s.Nickname {
 		d.sendNicknameLocked(s)
@@ -309,6 +335,10 @@ func (d *Daemon) holderUpdate(cs *connState, p wire.SessionPatch) {
 	if p.Focused != nil && *p.Focused != s.s.Focused {
 		s.s.Focused, changed = *p.Focused, true
 	}
+	if p.Program != nil {
+		d.programStatusLocked(s, p.Program)
+		changed = true
+	}
 	if p.State != nil {
 		source := ""
 		if p.StateSource != nil {
@@ -366,7 +396,7 @@ func (d *Daemon) holderNotify(cs *connState, p wire.HolderNotifyParams) {
 	if body == "" {
 		body = notify.Text(lang, notify.PhraseBell)
 	}
-	n := wire.NotificationData{Title: sessionLabel(s.s.Harness, s.s.Cwd), Body: clipLine(body, 200), Level: wire.LevelInfo, Reason: reasonTerminal}
+	n := wire.NotificationData{Title: s.label(), Body: clipLine(body, 200), Level: wire.LevelInfo, Reason: reasonTerminal}
 	// The program's text stays in the app; pushes carry a fixed phrase.
 	push := n
 	push.Body = notify.Text(lang, notify.PhraseTerminal)
@@ -411,20 +441,26 @@ func (d *Daemon) holderGoneLocked(cs *connState) {
 // user closing a passthrough session's console).
 func (d *Daemon) endLocked(s *session, exitCode int, lost, hungUp bool) {
 	s.ended = true
-	// Its nickname stays while it is listed, but not past a restart.
-	d.storeNicknameLocked(s.s.ID, "")
+	s.stopEndLater()
+	s.s.EndsAt = 0
+	// Its nickname and muting stay while it is listed, but not past a
+	// restart.
+	d.storeNicknameLocked(s.s.ID, "", false)
+	d.storeSettledLocked(s.s.ID, false)
+	d.storeMutedLocked(s.s.ID, false)
 	d.resumeSessionEndedLocked(s)
 	code := exitCode
 	s.s.ExitCode = &code
 	s.s.Attached = false // its holder and clients are gone
 	s.s.Focused = false
+	s.s.Ports = nil // its program is gone
 	s.track = s.track.exited()
 	d.recomputeLocked(s, true)
 	d.settleLocked(s) // the final transition is recorded right away
 	d.settlePushLocked(s)
 	d.emitLocked(s.s.ID, wire.EventSessionEnded, wire.SessionEndedData{ExitCode: exitCode, HungUp: hungUp})
 	lang := d.eff.Notify.Lang
-	n := wire.NotificationData{Title: sessionLabel(s.s.Harness, s.s.Cwd), Level: wire.LevelInfo, Reason: reasonExited, Body: notify.Text(lang, notify.PhraseExited)}
+	n := wire.NotificationData{Title: s.label(), Level: wire.LevelInfo, Reason: reasonExited, Body: notify.Text(lang, notify.PhraseExited)}
 	switch {
 	case lost:
 		n.Level, n.Body = wire.LevelWarn, notify.Text(lang, notify.PhraseSessionLost)
@@ -435,6 +471,7 @@ func (d *Daemon) endLocked(s *session, exitCode int, lost, hungUp bool) {
 	if lost {
 		d.agentLostLocked(s) // before its record would be marked ended
 	}
+	d.shellEndedLocked(s, lost, hungUp)
 	d.delegationChildEndedLocked(s, exitCode, lost, hungUp)
 	d.sessionChangedLocked(s)
 	// A task this session prepared is interrupted.
@@ -469,7 +506,11 @@ func (d *Daemon) recomputeLocked(s *session, cancelApprovals bool) bool {
 	if q != s.s.Question {
 		s.s.Question, shown = q, true
 	}
-	if n := s.track.childrenWorking(); n != s.s.ChildrenWorking {
+	n := s.track.childrenWorking()
+	if state == wire.StateWorking && source == wire.SourceProgram {
+		n = programChildrenWorking(s.s.Program)
+	}
+	if n != s.s.ChildrenWorking {
 		s.s.ChildrenWorking, shown = n, true
 	}
 	if state == s.s.State && source == s.s.StateSource {
@@ -535,19 +576,27 @@ func (d *Daemon) settleLocked(s *session) {
 		d.settlePushLocked(s)
 	}
 	lang := d.eff.Notify.Lang
-	switch notifyReasonForTransition(from, to, s.s.Question != nil) {
+	fromProgram := s.s.StateSource == wire.SourceProgram
+	var n wire.NotificationData
+	switch notifyReasonForTransition(from, to, s.s.Question != nil || fromProgram) {
 	case reasonWaitingInput:
-		d.notifyLocked(s, waitingInputNotice(lang, sessionLabel(s.s.Harness, s.s.Cwd), s.s.Question), nil)
+		n = waitingInputNotice(lang, s.label(), s.s.Question)
 	case reasonNeedsApproval:
-		body := notify.Text(lang, notify.PhraseNeedsApproval)
-		if ap := d.firstApprovalLocked(s.s.ID); ap != nil && ap.a.ToolName != "" {
-			body += ": " + ap.a.ToolName
-		}
-		d.notifyLocked(s, wire.NotificationData{
-			Title: sessionLabel(s.s.Harness, s.s.Cwd), Body: body,
+		n = wire.NotificationData{
+			Title: s.label(), Body: notify.Text(lang, notify.PhraseNeedsApproval),
 			Level: wire.LevelInfo, Reason: reasonNeedsApproval,
-		}, nil)
+		}
+		if ap := d.firstApprovalLocked(s.s.ID); !fromProgram && ap != nil && ap.a.ToolName != "" {
+			n.Body += ": " + ap.a.ToolName
+		}
+	default:
+		return
 	}
+	var push *wire.NotificationData
+	if fromProgram {
+		n, push = programNotice(n, programBlocked(s.s.Program))
+	}
+	d.notifyLocked(s, n, push)
 }
 
 func (d *Daemon) sessionList() []wire.Session {

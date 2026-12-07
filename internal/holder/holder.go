@@ -32,6 +32,7 @@ import (
 	"github.com/obutora/stagent/internal/detect"
 	"github.com/obutora/stagent/internal/harness"
 	"github.com/obutora/stagent/internal/ipc"
+	"github.com/obutora/stagent/internal/osc7577"
 	"github.com/obutora/stagent/internal/paths"
 	"github.com/obutora/stagent/internal/pty"
 	"github.com/obutora/stagent/internal/rpc"
@@ -124,6 +125,8 @@ type Holder struct {
 	// rules are the screen rules the watches and the menu check read the
 	// screen with, read at start.
 	rules *screenRules
+	// resume is the kept shell's resume watch (nil for other sessions).
+	resume *resumeWatch
 
 	sbWarned         bool
 	lastActivityWake int64 // pump goroutine only
@@ -232,6 +235,14 @@ func Run(ctx context.Context, o Options) (int, error) {
 		}
 	}
 	penv := buildEnv(env, id, o.Detached)
+	// A token is the terminal's own: never one from this holder's
+	// environment; a kept shell gets a fresh one.
+	penv = dropEnv(penv, osc7577.EnvToken)
+	token := ""
+	if resumeWatched(o.Command) {
+		token = osc7577.NewToken()
+		penv = setEnv(penv, osc7577.EnvToken, token)
+	}
 	// The session keeps the command as given; only the program sees
 	// codex's --no-daemon, OpenCode's --standalone and PowerShell's
 	// working-directory hook.
@@ -274,10 +285,16 @@ func Run(ctx context.Context, o Options) (int, error) {
 		dialExisting = func() (net.Conn, error) { return daemonclient.Dial(l, daemonDialWait) }
 	}
 	h.link = newDaemonLink(h, dial, dialExisting)
+	if token != "" {
+		h.resume = newResumeWatch(resumeWatchConfig{
+			id: id, token: token, shellPID: p.Pid(), cwd: dir, procs: osProcs{}, self: selfOwner(),
+			send: h.link.resume, lastInput: h.lastInputAt,
+		})
+	}
 	var respond func([]byte)
 	if o.Detached {
 		// No real terminal answers the program's queries (DA, CPR, ...).
-		respond = h.in.tryPush
+		respond = h.reply
 	}
 	h.scr = screen.New(cols, rows, respond)
 	h.prompt = newPromptWatch(h.scr.Lines, h.rules.permissionMenu, h.link.promptGone)
@@ -288,10 +305,21 @@ func Run(ctx context.Context, o Options) (int, error) {
 	// scrollbacks that screen.New immediately shrinks; hand those pages back
 	// now instead of carrying them in RSS for the life of the session.
 	debug.FreeOSMemory()
+	var onResume func([]byte)
+	if h.resume != nil {
+		onResume = h.resume.report
+	}
 	h.det = detect.New(detect.Config{
 		IdleAfter: time.Duration(cfg.IdleAfterMs) * time.Millisecond,
 		OnState:   h.onState,
 		OnNotify:  h.onNotify,
+		OnResume:  onResume,
+		OnProgram: h.onProgram,
+		OnCommand: h.onCommand,
+		// The holder is the terminal that keeps the program's status
+		// records, so it answers their feature query, local terminal or
+		// not.
+		Reply: h.reply,
 	})
 
 	var ln net.Listener
@@ -346,6 +374,9 @@ func (h *Holder) run(ctx context.Context, ln net.Listener) (int, error) {
 		go paths.KeepFresh(srvCtx, keep...)
 	}
 	go h.link.run()
+	if h.resume != nil {
+		go h.resume.run(srvCtx)
+	}
 
 	if h.local != nil {
 		var lost func()
@@ -543,6 +574,9 @@ func (h *Holder) localInput(src any, b []byte) {
 	if !typing && !reported {
 		return
 	}
+	if typing {
+		h.det.Seen()
+	}
 	now := time.Now().UnixMilli()
 	wake := false
 	h.mu.Lock()
@@ -569,6 +603,7 @@ func (h *Holder) localInput(src any, b []byte) {
 func (h *Holder) clientInput(req []inputChunk) {
 	for _, c := range req {
 		if isTyping(c.data) {
+			h.det.Seen()
 			now := time.Now().UnixMilli()
 			h.mu.Lock()
 			h.sess.LastInputAt = now
@@ -616,8 +651,25 @@ func (h *Holder) onState(state, source string) {
 	h.link.wake()
 }
 
+// onProgram takes the program status records (a new value on each change,
+// never modified afterwards: the link compares them by pointer).
+func (h *Holder) onProgram(p *wire.ProgramStatus) {
+	h.mu.Lock()
+	h.sess.Program = p
+	h.mu.Unlock()
+	h.link.wake()
+}
+
 func (h *Holder) onNotify(n detect.Notification) {
 	h.link.notify(wire.HolderNotifyParams{ID: h.id, Title: n.Title, Body: n.Body, Bell: n.Bell})
+}
+
+func (h *Holder) onCommand(c detect.Command) {
+	p := wire.HolderCommandDoneParams{ID: h.id, DurationMs: c.Duration.Milliseconds()}
+	if c.HasExit {
+		p.ExitCode = &c.Exit
+	}
+	h.link.commandDone(p)
 }
 
 func (h *Holder) session() wire.Session {
@@ -632,6 +684,19 @@ func (h *Holder) setNickname(nick string) {
 	h.mu.Lock()
 	h.sess.Nickname = nick
 	h.mu.Unlock()
+}
+
+// lastInputAt is when the session last got input (unix ms).
+func (h *Holder) lastInputAt() int64 {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return max(h.sess.LastInputAt, h.sess.LastLocalInputAt)
+}
+
+// reply writes the terminal's answer to a query the program sent (the
+// emulator's, the OSC 7501 feature query's) to its input.
+func (h *Holder) reply(b []byte) {
+	h.in.tryPush(pty.Reply(b))
 }
 
 func (h *Holder) isEnded() bool {
@@ -732,7 +797,7 @@ func (h *Holder) handoff() {
 	h.sess.Mode = wire.ModeDetached
 	h.mu.Unlock()
 	h.stopLocalSize()
-	h.scr.SetResponder(h.in.tryPush)
+	h.scr.SetResponder(h.reply)
 	h.link.wake()
 	h.logf("stagent run: session %s: terminal hung up, continuing detached", h.id)
 }
@@ -819,6 +884,11 @@ func lookupEnv(env []string, key string) (string, bool) {
 }
 
 func setEnv(env []string, key, value string) []string {
+	return append(dropEnv(env, key), key+"="+value)
+}
+
+// dropEnv returns env without key.
+func dropEnv(env []string, key string) []string {
 	out := make([]string, 0, len(env)+1)
 	for _, kv := range env {
 		if k, _, ok := strings.Cut(kv, "="); ok && envKeyEqual(k, key) {
@@ -826,7 +896,7 @@ func setEnv(env []string, key, value string) []string {
 		}
 		out = append(out, kv)
 	}
-	return append(out, key+"="+value)
+	return out
 }
 
 // loadConfig reads the daemon's config.json for the values a holder needs

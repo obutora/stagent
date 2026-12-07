@@ -91,6 +91,7 @@ func (d *taskDaemon) handle(ctx context.Context, c *rpc.Conn, m *wire.Msg) (any,
 type spawned struct {
 	args []string
 	dir  string
+	env  []string
 }
 
 // startTaskBridge runs a bridge whose holder starts are recorded and
@@ -115,7 +116,7 @@ func startSpawnBridge(t *testing.T, daemon rpc.Handler, opts ...func(*Bridge)) (
 			id, cwd := args[slices.Index(args, "--id")+1], args[slices.Index(args, "--cwd")+1]
 			command := args[slices.Index(args, "--")+1:]
 			mu.Lock()
-			starts = append(starts, spawned{args: append([]string{exe}, args...), dir: dir})
+			starts = append(starts, spawned{args: append([]string{exe}, args...), dir: dir, env: env})
 			mu.Unlock()
 			serveFake(t, l.HolderAddr(id), func(ctx context.Context, c *rpc.Conn, m *wire.Msg) (any, error) {
 				return wire.Session{ID: id, Cwd: cwd, Command: command, Harness: harness.Command(command)}, nil

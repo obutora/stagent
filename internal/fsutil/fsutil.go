@@ -11,6 +11,11 @@ import (
 // directory and a rename, mode 0600, creating missing parent directories
 // owner-only. A reader sees the old content or the new, never a part.
 func WriteFileAtomic(path string, b []byte) error {
+	return WriteFileAtomicMode(path, b, 0o600)
+}
+
+// WriteFileAtomicMode is WriteFileAtomic with the file's mode.
+func WriteFileAtomicMode(path string, b []byte, mode os.FileMode) error {
 	dir := filepath.Dir(path)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
@@ -22,7 +27,7 @@ func WriteFileAtomic(path string, b []byte) error {
 	tmp := f.Name()
 	_, werr := f.Write(b)
 	cerr := f.Close()
-	if err := errors.Join(werr, cerr, os.Chmod(tmp, 0o600)); err != nil {
+	if err := errors.Join(werr, cerr, os.Chmod(tmp, mode)); err != nil {
 		os.Remove(tmp)
 		return err
 	}

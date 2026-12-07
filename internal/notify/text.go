@@ -19,6 +19,7 @@ const (
 	PhraseSessionLost          //
 	PhraseTerminal             // push body of a program's own notification
 	PhraseBell                 // in-app body of a bare BEL
+	PhraseProgramError         // a program reported it stopped on an error (OSC 7501)
 	PhraseTest                 // notify.test
 	PhraseOpen                 // the chat destination's button to the open page
 	PhraseResolved             // title suffix of a chat message marked resolved
@@ -101,6 +102,7 @@ var phrases = map[string][phraseCount]string{
 		PhraseSessionLost:         "Session lost (its holder stopped)",
 		PhraseTerminal:            "Terminal notification",
 		PhraseBell:                "Bell",
+		PhraseProgramError:        "Stopped with an error",
 		PhraseTest:                "Test notification from stagent",
 		PhraseDigest:              "%d agent notifications",
 		PhraseDigestTurnComplete:  "%d agents finished their turn",
@@ -165,6 +167,7 @@ var phrases = map[string][phraseCount]string{
 		PhraseSessionLost:         "セッションが失われました（holder が止まりました）",
 		PhraseTerminal:            "端末からの通知",
 		PhraseBell:                "ベル",
+		PhraseProgramError:        "エラーで止まりました",
 		PhraseTest:                "stagent からのテスト通知",
 		PhraseDigest:              "agent の通知 %d 件",
 		PhraseDigestTurnComplete:  "%d 件の agent がターンを終えました",
@@ -229,6 +232,7 @@ var phrases = map[string][phraseCount]string{
 		PhraseSessionLost:         "세션을 잃었습니다 (holder가 멈춤)",
 		PhraseTerminal:            "터미널 알림",
 		PhraseBell:                "벨",
+		PhraseProgramError:        "오류로 멈춤",
 		PhraseTest:                "stagent 테스트 알림",
 		PhraseDigest:              "에이전트 알림 %d개",
 		PhraseDigestTurnComplete:  "에이전트 %d개가 턴을 마쳤습니다",
@@ -293,6 +297,7 @@ var phrases = map[string][phraseCount]string{
 		PhraseSessionLost:         "会话已丢失（holder 已停止）",
 		PhraseTerminal:            "终端通知",
 		PhraseBell:                "响铃",
+		PhraseProgramError:        "因错误而停止",
 		PhraseTest:                "来自 stagent 的测试通知",
 		PhraseDigest:              "%d 条智能体通知",
 		PhraseDigestTurnComplete:  "%d 个智能体已完成本轮",

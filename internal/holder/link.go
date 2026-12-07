@@ -20,9 +20,12 @@ const (
 	noteMaxAge      = time.Minute // older program notifications are stale
 )
 
+// queuedNote is a notification to the daemon of something that happened
+// in the session: holder.notify or holder.command_done with its params.
 type queuedNote struct {
-	p  wire.HolderNotifyParams
-	at time.Time
+	method string
+	p      any
+	at     time.Time
 }
 
 // daemonLink keeps the holder registered with the daemon: it registers the
@@ -58,6 +61,10 @@ type daemonLink struct {
 	// questionGoneGen is a holder.question_gone waiting to be sent (0:
 	// none).
 	questionGoneGen int64
+	// resumeState is the kept shell's resume state (holder.resume), resent
+	// after each registration; resumeDirty: not sent since it changed.
+	resumeState *wire.HolderResumeParams
+	resumeDirty bool
 
 	failing bool // logging: only transitions are logged
 }
@@ -79,11 +86,21 @@ func (l *daemonLink) wake() {
 
 // notify queues a program notification (oldest dropped when full).
 func (l *daemonLink) notify(p wire.HolderNotifyParams) {
+	l.queue(wire.MethodHolderNotify, p)
+}
+
+// commandDone queues a shell command that ended, in order with the
+// program notifications.
+func (l *daemonLink) commandDone(p wire.HolderCommandDoneParams) {
+	l.queue(wire.MethodHolderCommandDone, p)
+}
+
+func (l *daemonLink) queue(method string, p any) {
 	l.mu.Lock()
 	if len(l.notes) >= maxQueuedNotes {
 		l.notes = append(l.notes[:0], l.notes[1:]...)
 	}
-	l.notes = append(l.notes, queuedNote{p: p, at: time.Now()})
+	l.notes = append(l.notes, queuedNote{method: method, p: p, at: time.Now()})
 	l.mu.Unlock()
 	l.wake()
 }
@@ -113,6 +130,14 @@ func (l *daemonLink) promptShown(gen int64) {
 func (l *daemonLink) questionGone(gen int64) {
 	l.mu.Lock()
 	l.questionGoneGen = max(l.questionGoneGen, gen)
+	l.mu.Unlock()
+	l.wake()
+}
+
+// resume queues the kept shell's resume state (holder.resume), whole.
+func (l *daemonLink) resume(p wire.HolderResumeParams) {
+	l.mu.Lock()
+	l.resumeState, l.resumeDirty = &p, true
 	l.mu.Unlock()
 	l.wake()
 }
@@ -180,6 +205,8 @@ func (l *daemonLink) session(conn net.Conn) (registered bool, err error) {
 	l.h.question.stop()
 	l.mu.Lock()
 	l.goneGen, l.shownGen, l.questionGoneGen = 0, 0, 0
+	// A daemon that restarted knows nothing of it.
+	l.resumeDirty = l.resumeState != nil
 	l.mu.Unlock()
 	// stopping: daemon.stopping came on this connection (guarded by l.mu,
 	// together with setting l.stopped).
@@ -277,12 +304,16 @@ func (l *daemonLink) flush(c *rpc.Client, sent *wire.Session) error {
 	l.notes = nil
 	goneGen, shownGen, questionGoneGen := l.goneGen, l.shownGen, l.questionGoneGen
 	l.goneGen, l.shownGen, l.questionGoneGen = 0, 0, 0
+	var resume *wire.HolderResumeParams
+	if l.resumeDirty {
+		resume, l.resumeDirty = l.resumeState, false
+	}
 	l.mu.Unlock()
 	for _, n := range notes {
 		if time.Since(n.at) > noteMaxAge {
 			continue
 		}
-		if err := c.Notify(wire.MethodHolderNotify, n.p); err != nil {
+		if err := c.Notify(n.method, n.p); err != nil {
 			return err
 		}
 	}
@@ -299,7 +330,12 @@ func (l *daemonLink) flush(c *rpc.Client, sent *wire.Session) error {
 		}
 	}
 	if questionGoneGen != 0 {
-		return c.Notify(wire.MethodHolderQuestionGone, wire.HolderPromptGoneParams{ID: l.h.id, Gen: questionGoneGen})
+		if err := c.Notify(wire.MethodHolderQuestionGone, wire.HolderPromptGoneParams{ID: l.h.id, Gen: questionGoneGen}); err != nil {
+			return err
+		}
+	}
+	if resume != nil {
+		return c.Notify(wire.MethodHolderResume, *resume)
 	}
 	return nil
 }
@@ -341,6 +377,14 @@ func sessionPatch(old, cur *wire.Session) (wire.SessionPatch, bool) {
 	}
 	if old.Focused != cur.Focused {
 		p.Focused = &cur.Focused
+		changed = true
+	}
+	// Each change of the records is a new value (Holder.onProgram).
+	if old.Program != cur.Program {
+		p.Program = cur.Program
+		if p.Program == nil {
+			p.Program = &wire.ProgramStatus{}
+		}
 		changed = true
 	}
 	return p, changed

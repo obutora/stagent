@@ -89,7 +89,7 @@ func (d *Daemon) hookEvent(cs *connState, id *int64, p wire.HookEventParams) (an
 	}
 	label := sessionLabel(p.Harness, pl.Cwd)
 	if s != nil {
-		label = sessionLabel(s.s.Harness, s.s.Cwd)
+		label = s.label()
 	}
 	lang := d.eff.Notify.Lang
 
@@ -184,6 +184,11 @@ func (d *Daemon) hookEvent(cs *connState, id *int64, p wire.HookEventParams) (an
 	}
 	if s != nil && eff.event == hookUserPromptSubmit {
 		d.limitPromptLocked(s, now)
+		// omp's extension sends the prompt as message.
+		changed = d.nameFromPromptLocked(s, firstNonBlank(pl.Prompt, pl.Message)) || changed
+		if s.s.LastTool != "" {
+			s.s.LastTool, changed = "", true // the last turn's
+		}
 	}
 	if stopped && s != nil {
 		d.limitStoppedLocked(s, p.Harness, stop, now)

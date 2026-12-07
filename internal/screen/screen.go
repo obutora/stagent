@@ -79,6 +79,12 @@ type Screen struct {
 	buf   []byte      // scratch for filtered output
 
 	reseed bool // RIS dropped knownModes; written again after the Write
+
+	// marks are the prompt marks (OSC 133) on the main screen, in the order
+	// they came (marks.go); scrolled counts the main screen's lines that
+	// scroll off while any is there (nil otherwise).
+	marks    []promptMark
+	scrolled *vt.Scrollback
 }
 
 // knownModes makes the emulator track modes vt does not list, so that its
@@ -145,6 +151,11 @@ func New(cols, rows int, respond func([]byte)) *Screen {
 		return true
 	})
 	e.RegisterCsiHandler('t', s.windowOp)
+	if s.in.ok() {
+		// Marks need the main screen's line counter.
+		e.RegisterOscHandler(133, s.markHandler)
+		e.RegisterCsiHandler('J', s.eraseHandler)
+	}
 	// RIS clears both screens and drops their touched lists; the default
 	// handler still runs (false = not handled) and resets the modes vt
 	// knows through DisableMode, but not the mouse encodings it does not
@@ -154,6 +165,7 @@ func New(cols, rows int, respond func([]byte)) *Screen {
 		s.input = 0
 		s.win32Input = false
 		s.reseed = true
+		s.dropMarks()
 		return false
 	})
 	go s.drain()
@@ -281,6 +293,7 @@ func (s *Screen) Write(p []byte) {
 	if cap(s.buf) > 64<<10 {
 		s.buf = nil // do not pin a burst-sized buffer
 	}
+	s.endMarks()
 	s.collect()
 }
 
@@ -296,6 +309,7 @@ func (s *Screen) Resize(cols, rows int) (int, int) {
 	s.emu.Resize(cols, rows)
 	s.cols, s.rows = cols, rows
 	s.rowVer = make([]uint64, rows)
+	s.fitMarks()
 	s.full = true
 	s.collect()
 	return cols, rows

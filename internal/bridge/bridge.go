@@ -315,6 +315,8 @@ func (b *Bridge) dispatch(m *wire.Msg) {
 		b.enqueue(targetSpawn, m, b.taskCreate)
 	case m.Method == wire.MethodStoppedResume:
 		b.enqueue(targetSpawn, m, b.stoppedResume)
+	case m.Method == wire.MethodStoppedRestore:
+		b.enqueue(targetSpawn, m, b.stoppedRestore)
 	case m.Method == wire.MethodTaskRemove:
 		b.enqueue(targetRemove, m, b.taskRemove)
 	case m.Method == wire.MethodTaskPreview:
@@ -562,6 +564,10 @@ func (b *Bridge) forwardHolder(id string, m *wire.Msg) {
 	}
 	c, err := b.holderConn(id)
 	if err != nil {
+		var oe *paths.OwnerError
+		if m.Method == wire.MethodSessionAttach && !errors.As(err, &oe) && b.attachRestored(id, m) {
+			return
+		}
 		b.out.ReplyError(m.ID, upstreamError(err, wire.Errorf(wire.ErrNotFound, "session %s: no holder answers", id)))
 		return
 	}
@@ -864,11 +870,14 @@ func (b *Bridge) noteWatch(dc *daemonConn, result json.RawMessage, publish bool)
 		unwrapped = []wire.UnwrappedLaunch{}
 	}
 	b.out.Notify(wire.NotifyUnwrappedUpdated, wire.UnwrappedUpdatedParams{Unwrapped: unwrapped})
-	stopped := res.Stopped
+	stopped, shells := res.Stopped, res.StoppedShells
 	if stopped == nil {
 		stopped = []wire.StoppedAgent{}
 	}
-	b.out.Notify(wire.NotifyStoppedUpdated, wire.StoppedUpdatedParams{Stopped: stopped})
+	if shells == nil {
+		shells = []wire.StoppedShell{}
+	}
+	b.out.Notify(wire.NotifyStoppedUpdated, wire.StoppedUpdatedParams{Stopped: stopped, Shells: shells})
 }
 
 // resubscribe restores the app's watch after the daemon connection dropped

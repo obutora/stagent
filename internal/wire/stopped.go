@@ -49,9 +49,9 @@ const (
 )
 
 // StoppedAgent is an agent whose session went away under it. The list is
-// ordered newest found_at first, then newest started_at. Nickname is the
-// old session's (Session.Nickname), which the session stopped.resume
-// starts takes over.
+// ordered newest found_at first, then newest started_at. Nickname and
+// Muted are the old session's (Session.Nickname, Session.Muted), which
+// the session stopped.resume starts takes over.
 type StoppedAgent struct {
 	ID             string `json:"id"` // the old session's id
 	Harness        string `json:"harness"`
@@ -59,15 +59,18 @@ type StoppedAgent struct {
 	Cwd            string `json:"cwd"`
 	Title          string `json:"title,omitempty"`
 	Nickname       string `json:"nickname,omitempty"`
+	Muted          bool   `json:"muted,omitempty"`
 	TaskID         string `json:"task_id,omitempty"`
 	StartedAt      int64  `json:"started_at"` // unix ms, the old session's
 	FoundAt        int64  `json:"found_at"`   // unix ms, when the daemon found it stopped
 	Reason         string `json:"reason"`     // Stopped* above
 }
 
-// StoppedUpdatedParams is the stopped.updated notification.
+// StoppedUpdatedParams is the stopped.updated notification: the stopped
+// agents and the stopped shells, both lists whole.
 type StoppedUpdatedParams struct {
 	Stopped []StoppedAgent `json:"stopped"`
+	Shells  []StoppedShell `json:"shells"`
 }
 
 // StoppedRef names a stopped agent.
@@ -91,15 +94,20 @@ type StoppedResumeResult struct {
 }
 
 // StoppedClaimParams: SessionID is the id of the session the bridge is
-// about to start.
+// about to start; ShellOnly (a stopped shell) leaves its program out.
 type StoppedClaimParams struct {
 	ID        string `json:"id"`
 	SessionID string `json:"session_id"`
+	ShellOnly bool   `json:"shell_only,omitempty"`
 }
 
 // StoppedClaimResult has Session when a live session already carries the
-// conversation (start nothing), else Agent, now claimed for SessionID.
+// conversation, or an earlier claim's session started (start nothing),
+// else Agent or Shell, now claimed for SessionID. Shell's Program has a
+// Command only when the restore is to run it (trusted, not tried, not
+// ShellOnly); the daemon has marked it tried.
 type StoppedClaimResult struct {
 	Agent   *StoppedAgent `json:"agent,omitempty"`
+	Shell   *StoppedShell `json:"shell,omitempty"`
 	Session *Session      `json:"session,omitempty"`
 }

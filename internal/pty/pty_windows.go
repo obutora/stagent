@@ -227,6 +227,25 @@ func (p *conPTY) Write(b []byte) (int, error) {
 	return int(n), err
 }
 
+// Reply returns b, the terminal's answer to a query the program sent, as
+// it is written to the program's input. ConPTY reads its input as keys,
+// and Windows' own console host drops the OSC strings in it, so on Windows
+// the answer goes as win32-input-mode key presses
+// (`CSI Vk ; Sc ; Uc ; Kd ; Cs ; Rc _`), one per UTF-16 code unit, which
+// reach the program as typed characters.
+func Reply(b []byte) []byte {
+	units := utf16.Encode([]rune(string(b)))
+	out := make([]byte, 0, len(units)*16)
+	for _, u := range units {
+		vk := 0
+		if u == 0x1b {
+			vk = 0x1b // VK_ESCAPE: the Esc key
+		}
+		out = fmt.Appendf(out, "\x1b[%d;0;%d;1;0;1_", vk, u)
+	}
+	return out
+}
+
 func (p *conPTY) Resize(cols, rows, _, _ int) error {
 	return windows.ResizePseudoConsole(p.hpc, windows.Coord{X: int16(cols), Y: int16(rows)})
 }

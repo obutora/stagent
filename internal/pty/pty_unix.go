@@ -143,3 +143,7 @@ func (p *unixPTY) Close() error {
 	p.closed = true
 	return p.f.Close()
 }
+
+// Reply returns b, the terminal's answer to a query the program sent, as
+// it is written to the program's input: unchanged on Unix.
+func Reply(b []byte) []byte { return b }

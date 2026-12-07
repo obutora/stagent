@@ -71,6 +71,7 @@ func (b *Bridge) doTaskCreate(p wire.TaskCreateParams) (*wire.TaskCreateResult, 
 	command := p.Command
 	if len(command) == 0 {
 		command = terminalCommand(env)
+		env = b.shellBrowser(env)
 	} else {
 		env = ensureOnPath(env, command[0], b.l.Home)
 	}

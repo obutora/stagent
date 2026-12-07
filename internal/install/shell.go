@@ -324,6 +324,7 @@ func posixBlock(bin string) string {
 		// expanded in the definition.
 		sb.WriteString("function " + c + " { __stagent_wrap " + c + ` "$@"; }` + "\n")
 	}
+	sb.WriteString(posixMarks)
 	sb.WriteString(blockEnd + "\n")
 	return sb.String()
 }
@@ -348,6 +349,7 @@ end
 	for _, c := range wrappedCommands {
 		sb.WriteString("function " + c + " --wraps " + c + "\n    __stagent_wrap " + c + " $argv\nend\n")
 	}
+	sb.WriteString(fishMarks)
 	sb.WriteString(blockEnd + "\n")
 	return sb.String()
 }

@@ -5,7 +5,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/obutora/stagent/internal/ipc"
 	"github.com/obutora/stagent/internal/rpc"
 	"github.com/obutora/stagent/internal/wire"
 )
@@ -99,13 +98,8 @@ func TestNicknameOutlivesDaemonRestart(t *testing.T) {
 	await(t, events, "ended", event(wire.EventSessionEnded, func(ev wire.Event) bool { return ev.SessionID == ended }))
 	e.stop()
 
-	for _, id := range []string{live, ended} {
-		ln, err := ipc.Listen(e.layout.HolderAddr(id))
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer ln.Close()
-	}
+	e.answerAsHolder(live)
+	e.answerAsHolder(ended)
 	e2 := startDaemonAt(t, fastConfig(), Options{})
 	c2, _ := e2.client()
 	h, holderMsgs := e2.client()
@@ -124,13 +118,14 @@ func TestNicknameOutlivesDaemonRestart(t *testing.T) {
 	}
 }
 
-// A stopped agent keeps its session's nickname, and the session
-// stopped.resume starts for it has it from its registration on.
+// A stopped agent keeps its session's nickname and muting, and the session
+// stopped.resume starts for it has them from its registration on.
 func TestStoppedAgentKeepsNickname(t *testing.T) {
 	e := startStopped(t, true, "boot-1", Options{})
 	c, _ := e.client()
 	e.runAgent(agentSession(agentA, wire.HarnessClaude, t.TempDir(), 1000), "conv-a")
 	call(t, c, wire.MethodSessionSetNickname, setNickname(agentA, "調査"), nil)
+	call(t, c, wire.MethodSessionSetMuted, wire.SessionMutedParams{ID: agentA, Muted: true}, nil)
 	e.stop()
 
 	e2 := startStopped(t, false, "boot-2", Options{})
@@ -149,8 +144,8 @@ func TestStoppedAgentKeepsNickname(t *testing.T) {
 	resumed := testSession(s1)
 	resumed.Harness, resumed.Command = "", []string{"/bin/sh", "-c", "trap : INT; claude --resume conv-a; exec '/bin/zsh' -l"}
 	call(t, h, wire.MethodHolderRegister, resumed, nil)
-	if s := sessionUpdate(t, events, "resumed session", s1, func(wire.Session) bool { return true }); s.Nickname != "調査" {
-		t.Fatalf("resumed session's first update has nickname %q", s.Nickname)
+	if s := sessionUpdate(t, events, "resumed session", s1, func(wire.Session) bool { return true }); s.Nickname != "調査" || !s.Muted {
+		t.Fatalf("resumed session's first update has nickname %q, muted %v", s.Nickname, s.Muted)
 	}
 	if got := nextNickname(t, holderMsgs, "resumed holder told"); got != "調査" {
 		t.Fatalf("holder.nickname %q", got)

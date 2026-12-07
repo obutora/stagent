@@ -17,7 +17,8 @@ type cellSource interface {
 // terminal of the same size, and leaves that terminal in the state the
 // program's next bytes expect: cursor position and visibility, current pen,
 // scroll region, autowrap, and the input modes (inputModes) the program set
-// or reset. When the alternate screen is active, the main screen is drawn
+// or reset, and the prompt marks (OSC 133) of the main screen's lines. When
+// the alternate screen is active, the main screen is drawn
 // first and the alternate screen entered on top of it, so a later switch
 // back shows the right content. Used for raw-mode resets.
 func (s *Screen) Snapshot() []byte {
@@ -35,11 +36,17 @@ func (s *Screen) snapshot(stateful bool) []byte {
 	if stateful && s.in.ok() && s.emu.IsAltScreen() {
 		main := s.in.main()
 		writeRows(&b, main, s.cols, s.rows)
+		s.writeMarks(&b)
 		c := main.Cursor()
 		cup(&b, c.Y, c.X)
 		b.WriteString("\x1b[?1049h") // saves that cursor, enters a cleared alternate screen
+		writeRows(&b, s.emu, s.cols, s.rows)
+	} else {
+		writeRows(&b, s.emu, s.cols, s.rows)
+		if stateful {
+			s.writeMarks(&b)
+		}
 	}
-	writeRows(&b, s.emu, s.cols, s.rows)
 	c := s.cursor()
 	if stateful {
 		if c.top != 0 || c.bottom != s.rows {

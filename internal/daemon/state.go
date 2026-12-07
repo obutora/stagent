@@ -24,7 +24,7 @@ type stateTrack struct {
 	Question *wire.Question
 
 	Holder       string // latest state reported by the holder
-	HolderSource string // terminal | activity | process
+	HolderSource string // program | terminal | activity | process
 	HolderAt     int64
 	// InputAt is when input was last written to the program (unix ms,
 	// Session.LastInputAt), as the holder reported it.
@@ -151,12 +151,15 @@ func (t stateTrack) exited() stateTrack {
 }
 
 // merged is the session state and the source it came from: process exit
-// beats everything, then a hook state in force, then a turn that waits on
-// its children (working), then the holder's report.
+// beats everything, then the program's own report (the holder's report
+// with source program), then a hook state in force, then a turn that
+// waits on its children (working), then the holder's report.
 func (t stateTrack) merged() (state, source string) {
 	switch {
 	case t.Exited:
 		return wire.StateExited, wire.SourceProcess
+	case t.HolderSource == wire.SourceProgram && t.Holder != "":
+		return t.Holder, wire.SourceProgram
 	case t.Hook != "":
 		return t.Hook, wire.SourceHook
 	case t.Awaiting:
@@ -385,18 +388,19 @@ func notificationState(p hookPayload) string {
 
 // notifyReasonForTransition is the notification a debounced state change
 // raises ("" = none): entering needs_approval from any other state,
-// entering waiting_input from working, and entering it with a question
-// (question) from any other state. A question is always a fresh ask, never
-// a reminder, and the agent may ask it within the debounce of the prompt
-// (claude calls AskUserQuestion some 1.6 s after UserPromptSubmit), so the
-// working in between is never recorded and the change is from idle (#1846).
-func notifyReasonForTransition(from, to string, question bool) string {
+// entering waiting_input from working, and entering it on a fresh ask
+// (ask: a question, or the program reporting it is blocked) from any other
+// state. A question is always a fresh ask, never a reminder, and the agent
+// may ask it within the debounce of the prompt (claude calls
+// AskUserQuestion some 1.6 s after UserPromptSubmit), so the working in
+// between is never recorded and the change is from idle (#1846).
+func notifyReasonForTransition(from, to string, ask bool) string {
 	switch {
 	case to == wire.StateNeedsApproval && from != wire.StateNeedsApproval:
 		return reasonNeedsApproval
 	case to == wire.StateWaitingInput && from == wire.StateWorking:
 		return reasonWaitingInput
-	case to == wire.StateWaitingInput && from != wire.StateWaitingInput && question:
+	case to == wire.StateWaitingInput && from != wire.StateWaitingInput && ask:
 		return reasonWaitingInput
 	}
 	return ""

@@ -56,6 +56,7 @@ type runningAgent struct {
 	Cwd            string `json:"cwd"`
 	Title          string `json:"title,omitempty"`
 	Nickname       string `json:"nickname,omitempty"`
+	Muted          bool   `json:"muted,omitempty"`
 	TaskID         string `json:"task_id,omitempty"`
 	StartedAt      int64  `json:"started_at"`
 	EndedAt        int64  `json:"ended_at,omitempty"`
@@ -74,12 +75,15 @@ type stoppedClaim struct {
 }
 
 // agentsFile is the document stored in agents.json. SavedAt: when it was
-// written (unix ms).
+// written (unix ms). Shells and StoppedShells are the kept shells
+// (keptshells.go).
 type agentsFile struct {
-	BootID  string              `json:"boot_id"`
-	SavedAt int64               `json:"saved_at"`
-	Running []runningAgent      `json:"running"`
-	Stopped []wire.StoppedAgent `json:"stopped"`
+	BootID        string              `json:"boot_id"`
+	SavedAt       int64               `json:"saved_at"`
+	Running       []runningAgent      `json:"running"`
+	Stopped       []wire.StoppedAgent `json:"stopped"`
+	Shells        []keptShell         `json:"shells,omitempty"`
+	StoppedShells []stoppedShell      `json:"stopped_shells,omitempty"`
 }
 
 func loadAgents(path string) (agentsFile, error) {
@@ -101,7 +105,7 @@ func loadAgents(path string) (agentsFile, error) {
 func (d *Daemon) saveAgentsLocked() {
 	f := agentsFile{
 		BootID: d.bootID, SavedAt: d.opts.Now().UnixMilli(),
-		Running: make([]runningAgent, 0, len(d.agents)), Stopped: d.stopped,
+		Running: make([]runningAgent, 0, len(d.agents)), Stopped: d.stopped, StoppedShells: d.stoppedShells,
 	}
 	if f.Stopped == nil {
 		f.Stopped = []wire.StoppedAgent{}
@@ -110,6 +114,10 @@ func (d *Daemon) saveAgentsLocked() {
 		f.Running = append(f.Running, r.a)
 	}
 	sort.Slice(f.Running, func(i, j int) bool { return f.Running[i].ID < f.Running[j].ID })
+	for _, r := range d.shells {
+		f.Shells = append(f.Shells, r.a)
+	}
+	sort.Slice(f.Shells, func(i, j int) bool { return f.Shells[i].ID < f.Shells[j].ID })
 	b, err := json.MarshalIndent(f, "", "  ")
 	if err == nil {
 		err = fsutil.WriteFileAtomic(d.layout.StoppedAgents, b)
@@ -172,18 +180,31 @@ func (d *Daemon) restoreAgents() {
 			d.addStoppedLocked(stoppedOf(a, wire.StoppedLost, now))
 		}
 	}
+	d.restoreShellsLocked(f, rebooted, now)
 	d.pruneStoppedLocked(now)
 	// Nothing recorded, nothing to write: the boot id goes with the first
 	// record.
-	if len(f.Running) > 0 || len(f.Stopped) > 0 {
+	if len(f.Running) > 0 || len(f.Stopped) > 0 || len(f.Shells) > 0 || len(f.StoppedShells) > 0 {
 		d.saveAgentsLocked()
+	}
+	if rebooted && d.eff.Resume.Auto {
+		var ids []string
+		for _, st := range d.stoppedShells {
+			if st.Reason == wire.StoppedReboot && st.FoundAt == now {
+				ids = append(ids, st.ID)
+			}
+		}
+		if len(ids) > 0 {
+			d.wg.Add(1)
+			go d.autoRestore(ids)
+		}
 	}
 }
 
 func stoppedOf(a runningAgent, reason string, now int64) wire.StoppedAgent {
 	return wire.StoppedAgent{
 		ID: a.ID, Harness: a.Harness, ConversationID: a.ConversationID, Cwd: a.Cwd,
-		Title: a.Title, Nickname: a.Nickname, TaskID: a.TaskID, StartedAt: a.StartedAt, FoundAt: now, Reason: reason,
+		Title: a.Title, Nickname: a.Nickname, Muted: a.Muted, TaskID: a.TaskID, StartedAt: a.StartedAt, FoundAt: now, Reason: reason,
 	}
 }
 
@@ -214,15 +235,20 @@ func (d *Daemon) addStoppedLocked(st wire.StoppedAgent) {
 	d.stopped = append(d.stopped, st)
 }
 
-// pruneStoppedLocked drops the stopped agents found stoppedKeep ago or
-// earlier, reporting whether there were any.
+// pruneStoppedLocked drops the stopped agents and shells found
+// stoppedKeep ago or earlier, reporting whether there were any.
 func (d *Daemon) pruneStoppedLocked(now int64) bool {
-	n := len(d.stopped)
+	n := len(d.stopped) + len(d.stoppedShells)
 	d.stopped = slices.DeleteFunc(d.stopped, func(st wire.StoppedAgent) bool { return stoppedExpired(st, now) })
-	return len(d.stopped) != n
+	d.stoppedShells = slices.DeleteFunc(d.stoppedShells, func(st stoppedShell) bool { return stoppedShellExpired(st, now) })
+	return len(d.stopped)+len(d.stoppedShells) != n
 }
 
 func stoppedExpired(st wire.StoppedAgent, now int64) bool {
+	return now-st.FoundAt >= stoppedKeep.Milliseconds()
+}
+
+func stoppedShellExpired(st stoppedShell, now int64) bool {
 	return now-st.FoundAt >= stoppedKeep.Milliseconds()
 }
 
@@ -245,30 +271,34 @@ func (d *Daemon) stoppedListLocked() []wire.StoppedAgent {
 	return out
 }
 
-// stoppedChangedLocked saves and pushes the list after a change.
+// stoppedChangedLocked saves and pushes the lists after a change.
 func (d *Daemon) stoppedChangedLocked() {
 	d.pruneStoppedLocked(d.opts.Now().UnixMilli())
 	d.saveAgentsSoonLocked()
-	d.broadcastLocked(wire.NotifyStoppedUpdated, wire.StoppedUpdatedParams{Stopped: d.stoppedListLocked()})
+	d.broadcastLocked(wire.NotifyStoppedUpdated, wire.StoppedUpdatedParams{
+		Stopped: d.stoppedListLocked(), Shells: d.stoppedShellListLocked(),
+	})
 }
 
-// dropStoppedLocked removes stopped agent id, which session continues
-// ("" when removed), and releases its claim. It reports whether it was
-// listed; the caller calls stoppedChangedLocked.
+// dropStoppedLocked removes stopped agent or shell id, which session
+// continues ("" when removed), and releases its claim. It reports whether
+// it was listed; the caller calls stoppedChangedLocked.
 func (d *Daemon) dropStoppedLocked(id, session string) bool {
 	delete(d.claims, id)
 	if session != "" {
 		d.resumed[id] = session
 	}
-	n := len(d.stopped)
+	n := len(d.stopped) + len(d.stoppedShells)
 	d.stopped = slices.DeleteFunc(d.stopped, func(st wire.StoppedAgent) bool { return st.ID == id })
-	return len(d.stopped) != n
+	d.stoppedShells = slices.DeleteFunc(d.stoppedShells, func(st stoppedShell) bool { return st.ID == id })
+	return len(d.stopped)+len(d.stoppedShells) != n
 }
 
 // sessionChangedLocked pushes session.updated for s after a change, keeping
 // the record of its agent and its relay trace up to date first.
 func (d *Daemon) sessionChangedLocked(s *session) {
 	d.noteAgentLocked(s)
+	d.noteShellLocked(s)
 	others := d.fillRelaysLocked(s)
 	d.relayOfSessionLocked(s)
 	d.broadcastLocked(wire.NotifySessionUpdated, s.s)
@@ -288,7 +318,7 @@ func (d *Daemon) noteAgentLocked(s *session) {
 	if !s.ended && s.s.RunID == "" && harness.Known(s.s.Harness) && s.s.ConversationID != "" {
 		a := runningAgent{
 			ID: id, Harness: s.s.Harness, ConversationID: s.s.ConversationID, Cwd: s.s.Cwd,
-			Title: s.s.Title, Nickname: s.s.Nickname, TaskID: s.s.TaskID, StartedAt: s.s.StartedAt,
+			Title: s.s.Title, Nickname: s.s.Nickname, Muted: s.s.Muted, TaskID: s.s.TaskID, StartedAt: s.s.StartedAt,
 		}
 		if r == nil {
 			r = &agentRec{}
@@ -350,13 +380,19 @@ func (d *Daemon) adoptAgentLocked(s *session) {
 	for _, st := range slices.Clone(d.stopped) {
 		if st.ID == id {
 			conv, agent = st.ConversationID, st.Harness
-			d.takeNicknameLocked(s, st.ID)
+			d.takeOverLocked(s, st.ID)
+			changed = d.dropStoppedLocked(st.ID, id) || changed
+		}
+	}
+	for _, st := range slices.Clone(d.stoppedShells) {
+		if st.ID == id {
+			d.takeOverLocked(s, st.ID)
 			changed = d.dropStoppedLocked(st.ID, id) || changed
 		}
 	}
 	for sid, c := range d.claims {
 		if c.session == id {
-			d.takeNicknameLocked(s, sid)
+			d.takeOverLocked(s, sid)
 			changed = d.dropStoppedLocked(sid, id) || changed
 		}
 	}
@@ -375,15 +411,23 @@ func (d *Daemon) adoptAgentLocked(s *session) {
 	}
 }
 
-// takeNicknameLocked gives s, when it has no nickname, that of stopped
-// agent id.
-func (d *Daemon) takeNicknameLocked(s *session, id string) {
-	if s.s.Nickname != "" {
-		return
+// takeOverLocked gives s the muting of stopped agent or shell id, and its
+// nickname when s has none.
+func (d *Daemon) takeOverLocked(s *session, id string) {
+	nick, muted := "", false
+	if i := slices.IndexFunc(d.stopped, func(st wire.StoppedAgent) bool { return st.ID == id }); i >= 0 {
+		nick, muted = d.stopped[i].Nickname, d.stopped[i].Muted
+	} else if i := slices.IndexFunc(d.stoppedShells, func(st stoppedShell) bool { return st.ID == id }); i >= 0 {
+		nick, muted = d.stoppedShells[i].Nickname, d.stoppedShells[i].Muted
 	}
-	if i := slices.IndexFunc(d.stopped, func(st wire.StoppedAgent) bool { return st.ID == id }); i >= 0 && d.stopped[i].Nickname != "" {
-		s.s.Nickname = d.stopped[i].Nickname
-		d.storeNicknameLocked(s.s.ID, s.s.Nickname)
+	if muted && !s.s.Muted {
+		s.s.Muted = true
+		d.storeMutedLocked(s.s.ID, true)
+	}
+	if nick != "" && s.s.Nickname == "" {
+		s.s.Nickname, s.named = nick, true
+		d.storeNicknameLocked(s.s.ID, nick, false)
+		d.storeSettledLocked(s.s.ID, true)
 	}
 }
 
@@ -402,19 +446,26 @@ func (d *Daemon) liveConversationLocked(h, conv string) *session {
 // stopped.resume is about to start. A live session that carries its
 // conversation — or the one an earlier resume of it started — is answered
 // instead, and nothing is to be started; busy while another resume's
-// session has not registered yet.
+// session has not registered yet. A stopped shell is claimed the same way
+// for stopped.restore (stoppedShellClaimLocked).
 func (d *Daemon) stoppedClaim(p wire.StoppedClaimParams) (wire.StoppedClaimResult, error) {
 	if p.ID == "" || p.SessionID == "" {
 		return wire.StoppedClaimResult{}, wire.Errorf(wire.ErrBadRequest, "stopped.claim: id and session_id required")
 	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	now := d.opts.Now().UnixMilli()
+	if j := slices.IndexFunc(d.stoppedShells, func(st stoppedShell) bool {
+		return st.ID == p.ID && !stoppedShellExpired(st, now)
+	}); j >= 0 {
+		return d.stoppedShellClaimLocked(j, p, time.Now())
+	}
 	i := slices.IndexFunc(d.stoppedListLocked(), func(st wire.StoppedAgent) bool { return st.ID == p.ID })
 	if i < 0 {
 		if s := d.sessions[d.resumed[p.ID]]; s != nil && !s.ended {
 			return wire.StoppedClaimResult{Session: &s.s}, nil
 		}
-		return wire.StoppedClaimResult{}, wire.Errorf(wire.ErrNotFound, "no stopped agent %s", p.ID)
+		return wire.StoppedClaimResult{}, wire.Errorf(wire.ErrNotFound, "no stopped agent or shell %s", p.ID)
 	}
 	st := d.stoppedListLocked()[i]
 	if s := d.liveConversationLocked(st.Harness, st.ConversationID); s != nil {
@@ -423,11 +474,11 @@ func (d *Daemon) stoppedClaim(p wire.StoppedClaimParams) (wire.StoppedClaimResul
 		}
 		return wire.StoppedClaimResult{Session: &s.s}, nil
 	}
-	now := time.Now()
-	if c, ok := d.claims[p.ID]; ok && c.session != p.SessionID && now.Sub(c.at) < claimFor {
+	at := time.Now()
+	if c, ok := d.claims[p.ID]; ok && c.session != p.SessionID && at.Sub(c.at) < claimFor {
 		return wire.StoppedClaimResult{}, wire.Errorf(wire.ErrBusy, "stopped agent %s is being resumed", p.ID)
 	}
-	d.claims[p.ID] = stoppedClaim{session: p.SessionID, at: now}
+	d.claims[p.ID] = stoppedClaim{session: p.SessionID, at: at}
 	return wire.StoppedClaimResult{Agent: &st}, nil
 }
 

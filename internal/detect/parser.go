@@ -3,6 +3,7 @@ package detect
 import (
 	"bytes"
 	"encoding/base64"
+	"strconv"
 	"strings"
 	"unicode"
 )
@@ -24,6 +25,26 @@ const (
 	maxField = 256     // runes kept of a title or body
 )
 
+// sink receives what the parser found.
+type sink interface {
+	// notified: a notification (OSC 9 / 777 / 99, BEL).
+	notified(Notification)
+	// programReport: a valid OSC 7501 report; programQuery: its feature
+	// query (OSC 7501 ; ?).
+	programReport(programReport)
+	programQuery()
+	// conEmuProgress: OSC 9;4 progress, pct -1 when absent.
+	conEmuProgress(st, pct int)
+	// promptStart: a shell prompt begins (OSC 133 ; A); commandStart: the
+	// command typed at it starts (OSC 133 ; C); commandEnd: it ended (OSC
+	// 133 ; D ; code), ok when the code is a number.
+	promptStart()
+	commandStart()
+	commandEnd(code int, ok bool)
+	// fullReset: RIS (ESC c).
+	fullReset()
+}
+
 // parser is an incremental scanner for the few sequences the detector cares
 // about. State survives across feed calls so sequences may be split
 // anywhere.
@@ -32,6 +53,8 @@ type parser struct {
 	osc      []byte
 	overflow bool
 	kitty    kittyPending
+	// resume receives OSC 7577 bodies (nil: they are dropped).
+	resume func(body []byte)
 }
 
 // kittyPending accumulates a chunked OSC 99 notification (d=0 parts).
@@ -41,7 +64,7 @@ type kittyPending struct {
 	open        bool
 }
 
-func (p *parser) feed(b []byte, emit func(Notification)) {
+func (p *parser) feed(b []byte, out sink) {
 	for i := 0; i < len(b); i++ {
 		c := b[i]
 		switch p.st {
@@ -50,10 +73,10 @@ func (p *parser) feed(b []byte, emit func(Notification)) {
 			case 0x1b:
 				p.st = stEsc
 			case 0x07:
-				emit(Notification{Bell: true})
+				out.notified(Notification{Bell: true})
 			}
 		case stEsc:
-			p.esc(c)
+			p.esc(c, out)
 		case stCSI:
 			switch {
 			case c >= 0x40 && c <= 0x7e:
@@ -64,12 +87,12 @@ func (p *parser) feed(b []byte, emit func(Notification)) {
 				p.st = stGround
 			case c == 0x07:
 				// C0 controls inside a CSI are executed.
-				emit(Notification{Bell: true})
+				out.notified(Notification{Bell: true})
 			}
 		case stOSC:
 			switch c {
 			case 0x07:
-				p.dispatchOSC(emit)
+				p.dispatchOSC(out)
 				p.st = stGround
 			case 0x1b:
 				p.st = stOSCEsc
@@ -84,12 +107,12 @@ func (p *parser) feed(b []byte, emit func(Notification)) {
 			}
 		case stOSCEsc:
 			if c == '\\' {
-				p.dispatchOSC(emit)
+				p.dispatchOSC(out)
 				p.st = stGround
 				break
 			}
 			// Any other ESC sequence aborts the OSC.
-			p.esc(c)
+			p.esc(c, out)
 		case stStr:
 			switch c {
 			case 0x1b:
@@ -102,14 +125,17 @@ func (p *parser) feed(b []byte, emit func(Notification)) {
 				p.st = stGround
 				break
 			}
-			p.esc(c)
+			p.esc(c, out)
 		}
 	}
 }
 
 // esc handles the byte after an ESC.
-func (p *parser) esc(c byte) {
+func (p *parser) esc(c byte, out sink) {
 	switch c {
+	case 'c':
+		out.fullReset()
+		p.st = stGround
 	case ']':
 		p.st = stOSC
 		p.osc = p.osc[:0]
@@ -125,7 +151,7 @@ func (p *parser) esc(c byte) {
 	}
 }
 
-func (p *parser) dispatchOSC(emit func(Notification)) {
+func (p *parser) dispatchOSC(out sink) {
 	if p.overflow {
 		return
 	}
@@ -133,12 +159,15 @@ func (p *parser) dispatchOSC(emit func(Notification)) {
 	switch string(cmd) {
 	case "9":
 		// iTerm2 growl-style notification: OSC 9 ; body. ConEmu reuses
-		// OSC 9 ; <number> ; … for progress bars and other commands.
+		// OSC 9 ; <number> ; … for progress bars (9;4) and other commands.
 		if isConEmu(rest) {
+			if st, pct, ok := conEmuProgress(rest); ok {
+				out.conEmuProgress(st, pct)
+			}
 			return
 		}
 		if body := clean(string(rest)); body != "" {
-			emit(Notification{Body: body})
+			out.notified(Notification{Body: body})
 		}
 	case "777":
 		// rxvt-unicode: OSC 777 ; notify ; title ; body
@@ -151,11 +180,62 @@ func (p *parser) dispatchOSC(emit func(Notification)) {
 			n.Body = clean(parts[2])
 		}
 		if n.Title != "" || n.Body != "" {
-			emit(n)
+			out.notified(n)
 		}
 	case "99":
-		p.kittyOSC(rest, emit)
+		p.kittyOSC(rest, out)
+	case "133":
+		// Shell integration (FinalTerm marks): A a prompt starts, C the
+		// command's output, D ; code the command ended.
+		mark, params, _ := bytes.Cut(rest, []byte{';'})
+		switch string(mark) {
+		case "A":
+			out.promptStart()
+		case "C":
+			out.commandStart()
+		case "D":
+			code, _, _ := bytes.Cut(params, []byte{';'})
+			n, err := strconv.Atoi(string(code))
+			out.commandEnd(n, err == nil)
+		}
+	case "7501":
+		// The whole sequence, ESC ] … ST, within its limit (ST counted as
+		// its two-byte form).
+		if len(p.osc)+4 > maxProgramSeq {
+			return
+		}
+		if string(bytes.TrimSpace(rest)) == "?" {
+			out.programQuery()
+			return
+		}
+		if r, ok := parseProgramReport(rest); ok {
+			out.programReport(r)
+		}
+	case "7577":
+		if p.resume != nil {
+			p.resume(bytes.Clone(rest))
+		}
 	}
+}
+
+// conEmuProgress parses ConEmu's progress command (rest of OSC 9 ; 4 ;
+// st ; pr): st 0–4, pr -1 when absent or not a number.
+func conEmuProgress(rest []byte) (st, pct int, ok bool) {
+	parts := strings.Split(string(rest), ";")
+	if parts[0] != "4" || len(parts) < 2 {
+		return 0, 0, false
+	}
+	st, err := strconv.Atoi(parts[1])
+	if err != nil || st < 0 || st > 4 {
+		return 0, 0, false
+	}
+	pct = -1
+	if len(parts) > 2 {
+		if v, err := strconv.Atoi(parts[2]); err == nil {
+			pct = v
+		}
+	}
+	return st, pct, true
 }
 
 func isConEmu(rest []byte) bool {
@@ -175,7 +255,7 @@ func isConEmu(rest []byte) bool {
 // payload, metadata being colon-separated key=value pairs. d=0 means more
 // parts follow; p selects title (default) or body; e=1 base64-encodes the
 // payload. Other payload kinds (icons, buttons, queries) are ignored.
-func (p *parser) kittyOSC(rest []byte, emit func(Notification)) {
+func (p *parser) kittyOSC(rest []byte, out sink) {
 	meta, payload, _ := bytes.Cut(rest, []byte{';'})
 	id, done, kind, b64 := "", true, "title", false
 	for _, kv := range strings.Split(string(meta), ":") {
@@ -216,7 +296,7 @@ func (p *parser) kittyOSC(rest []byte, emit func(Notification)) {
 	n := Notification{Title: clean(k.title), Body: clean(k.body)}
 	*k = kittyPending{}
 	if n.Title != "" || n.Body != "" {
-		emit(n)
+		out.notified(n)
 	}
 }
 

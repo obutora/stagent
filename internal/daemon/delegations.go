@@ -468,7 +468,7 @@ func (d *Daemon) delegationAnswer(p wire.DelegationAnswerParams) (wire.Delegatio
 	// The child is called by the title, so it tells which request it came
 	// from; its session takes it when it registers.
 	if nick, err := checkNickname(cutRunes(r.Title, nicknameMax)); err == nil {
-		d.storeNicknameLocked(r.Child.SessionID, nick)
+		d.storeNicknameLocked(r.Child.SessionID, nick, false)
 	}
 	d.delegationChangedLocked(r)
 	d.armDelegationsLocked(now)
@@ -598,7 +598,7 @@ func (d *Daemon) delegationEndLocked(r *delegationRec, state, msg string, exitCo
 	r.ExitCode = exitCode
 	r.pid = 0
 	if id := r.Child.SessionID; id != "" && d.sessions[id] == nil {
-		d.storeNicknameLocked(id, "") // its session never came
+		d.storeNicknameLocked(id, "", false) // its session never came
 	}
 	r.Notice = &wire.DelegationNotice{State: wire.DelegationNoticePending, At: r.EndedAt}
 	d.delegationChangedLocked(r)

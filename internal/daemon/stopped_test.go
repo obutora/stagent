@@ -7,7 +7,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/obutora/stagent/internal/ipc"
 	"github.com/obutora/stagent/internal/rpc"
 	"github.com/obutora/stagent/internal/wire"
 )
@@ -162,11 +161,7 @@ func TestStoppedAgentsSameBoot(t *testing.T) {
 	await(t, events, "C ended", event(wire.EventSessionEnded, func(ev wire.Event) bool { return ev.SessionID == agentC }))
 	e.stop()
 
-	ln, err := ipc.Listen(e.layout.HolderAddr(agentB))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer ln.Close()
+	ln := e.answerAsHolder(agentB)
 	e2 := startStopped(t, false, "boot-1", Options{})
 	got := e2.stoppedList()
 	if len(got) != 1 || got[0].ID != agentA || got[0].Reason != wire.StoppedLost || got[0].ConversationID != "conv-a" {

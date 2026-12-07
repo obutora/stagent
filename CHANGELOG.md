@@ -3,6 +3,119 @@
 Each release's section is its GitHub release notes (`scripts/release.sh`
 publishes it with the binaries).
 
+## 0.32.0
+
+### Added
+
+- Activity (#2168): `Session.last_tool` is the newest tool call in an
+  agent's transcript since its prompt (`Edit src/Pricing.svelte`), read
+  while an app watches and the agent works or waits on the user, for the
+  app to say what it is doing when its program reports nothing.
+  `session.set_muted {id, muted}` mutes a session (`Session.muted`): it
+  raises no notification, in-app or pushed, kept across the daemon's
+  restarts while the session lives, a session taken for lost registering
+  again, and into the session that resumes a stopped agent or restores a
+  stopped shell. A session with no nickname gets one
+  from its agent's first prompt (`Session.nickname_auto`, its first line
+  cut to 40 characters; never over the user's, `naming.auto` turns it
+  off; a nickname the user removed stays removed across the daemon's
+  restarts). `notify.reasons.failed` selects the pushes of a program's error
+  apart from `turn_complete` (default: as `turn_complete`).
+- Program status (#2162, OSC 7501, see PROTOCOL.md "Program status"): a
+  program in a session reports what it is doing — `idle`, `working`,
+  `done`, `blocked` (`permission`, `question`, `auth`) or `error`, with
+  `app`, `title`, a one-line `msg`, `progress` and child records by `id`.
+  The holder keeps the records (`Session.program`) and they make the
+  session's state with the new `state_source` `program`, which outranks
+  hooks and the terminal: `blocked` `permission` and `auth` are
+  `needs_approval`, `question` `waiting_input`. A record that becomes
+  `done` or `error` raises a `turn_complete` notification (`warn` for
+  `error`); the push carries a fixed phrase, the program's text stays
+  in the app. `working`, `blocked` and `idle` go at the next shell
+  prompt (OSC 133 `A`) and with the program, `done` and `error` when the user types
+  into the session. Reports over the protocol's limits or with control
+  characters are discarded whole. The holder answers the feature query
+  (`OSC 7501 ; ?`), and OSC 9;4 progress fills the root record (`working`,
+  its error `2` too: no state, no notification) until the first report. `stagent status <state> [message]` writes a report from
+  a shell.
+- Prompt marks (#2163, OSC 133): the shell wrappers make bash, zsh and
+  fish 3 mark each prompt (`A`), command line (`B`), command output (`C`)
+  and command end with its exit code (`D`), leaving alone a shell that
+  marks them already (fish 4, kitty, Ghostty, WezTerm, iTerm2, themes).
+  The holder keeps the marks of the screen's lines as they scroll and
+  writes them into raw snapshots, so an app attaching later still knows
+  the prompts. A shell command that ran `notify.command_after_s` seconds
+  or longer (default 60, negative: never) notifies its end like a
+  program's `done` / `error` record: an exit code other than 0 is a
+  `warn` "Stopped with an error".
+- Closing with undo (閉じたものを戻す, #2167): `session.end_later {id,
+  after_ms}` → `{ends_at}` books the end of a live session after a grace
+  (1 ms to an hour) instead of ending it at once, and
+  `session.end_cancel {id}` → `{}` drops the booking, so an app can take
+  back the close of a kept shell. Until then the session runs on with
+  `Session.ends_at`; at that time the daemon hangs it up through its
+  holder (as `session.signal hangup`), else ends it as `session.end`.
+  Bookings live in the daemon's memory only: one that restarts meanwhile
+  forgets them and the session stays. A session not live is `not_found`,
+  an `after_ms` out of range `bad_request`, and a coding agent's process
+  tree is refused (`agent_refused`).
+- Listening ports (#2165): `Session.ports` lists the TCP ports the
+  session's program and its descendants listen on, `{port, host}` with
+  the address an SSH `direct-tcpip` channel reaches it at. The daemon
+  looks them up only while an app watches (every 3 s; macOS through
+  `lsof`) and sends `session.updated` when they change, so the app can
+  forward a dev server started in a session and open it.
+- `stagent open URL` (#2165) opens an http(s) URL in the browser of the
+  machine the app runs on: `browser.open` on the daemon sends it to the
+  watching apps (those in the foreground when any is) as `open_url`, and
+  the app forwards a localhost URL's port before opening it. With no app
+  watching it exits 1 and prints the URL. Refused to coding agents'
+  process trees.
+- Kept shells (`session.spawn` `shell`, tasks opened as a terminal) get
+  `BROWSER` pointing at `stagent open` (a launcher `bin/stagent-open`),
+  unless a `BROWSER` is already set or `disable_shell_browser` is on in
+  `config.json` (#2165).
+- Stopped shells (#2169, capability `stopped_agents`, Linux and macOS):
+  the daemon keeps a note of every kept shell (its login shell, last
+  directory, nickname, task and the program running in it) in
+  `agents.json`, and after a reboot lists each as a stopped shell
+  (`watch`'s `stopped_shells`, `stopped.updated`'s `shells`, object
+  `StoppedShell`). `stopped.restore {id, cols, rows, env?, shell_only?}`
+  brings one back in its directory with its nickname, muting and
+  `BROWSER`; `stopped.remove` takes it off the list. `session.attach` of
+  a stopped shell's id restores it (or finds the session a restore
+  already started) and attaches to that session, named by the result's
+  new `id`, so an app's old tab or pane follows it. A shell the app hung up is not kept.
+- Program Resume Protocol (OSC 7577): a kept shell's holder gives the
+  shell a fresh `OSC7577_TOKEN` (never one from its own environment, not
+  as root) and reads the programs' reports — mac, a 60 s time window,
+  4096 bytes and 128 `argv` elements at most, strict parsing — from
+  processes of that shell only (same user, same terminal, a descendant
+  of the shell), noting a process that is not the program it reports
+  (`program_differs`) or that runs under another program (`wrapped`). It
+  also notes the program in front of the shell for `detect` rules and
+  follows the shell's directory (`holder.resume`, local IPC).
+- Resume rules (`config.json` `resume.trust`): which commands to bring
+  back, in which directories (`dir`), what to do with each flag (`keep`,
+  `drop`, `refuse`), subcommands that mean nothing to bring back
+  (`except`), and `detect` for programs that never report. Built in:
+  `claude --resume <uuid>` (`--dangerously-skip-permissions` dropped by
+  default) and `pi --session <uuid>`; `resume.defaults: false` leaves
+  them out. `config.set` refuses a rule with a mistake. A stopped shell's
+  `program` says whether it is trusted, and why not
+  (`untrusted_reason`). A program is tried once: the try is saved
+  before the restore starts.
+- `resume.auto` (default false): the daemon restores the stopped shells
+  of a reboot by itself when it starts again. Stopped agents stay for
+  the user to resume.
+
+### Changed
+
+- `stopped.resume` passes the resume command to the kept shell as
+  arguments (`/bin/sh -c 'trap : INT; /usr/bin/env -- "$@"; exec "$0"
+  -l' <login shell> <argv>…`), never as shell text; the session is then
+  a kept shell that comes back after the next reboot.
+
 ## 0.31.1
 
 ### Added

@@ -161,7 +161,9 @@ func Only(cfg wire.NotifyConfig, channels []string) (wire.NotifyConfig, error) {
 }
 
 // Wants reports whether the reasons of cfg (with defaults applied) push n:
-// an exited notification is abnormal when its level is warn.
+// an exited notification is abnormal when its level is warn, and a
+// turn_complete at level warn (a program that reported an error) is
+// reasons.failed's.
 func Wants(cfg wire.NotifyConfig, n wire.NotificationData) bool {
 	r := cfg.Reasons
 	on := func(b *bool) bool { return b != nil && *b }
@@ -171,6 +173,9 @@ func Wants(cfg wire.NotifyConfig, n wire.NotificationData) bool {
 	case "waiting_input":
 		return on(r.WaitingInput)
 	case "turn_complete":
+		if n.Level == wire.LevelWarn {
+			return on(r.Failed)
+		}
 		return on(r.TurnComplete)
 	case "terminal":
 		return on(r.Terminal)

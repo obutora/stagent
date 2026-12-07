@@ -212,6 +212,30 @@ func TestWants(t *testing.T) {
 	}
 }
 
+// A program's error (turn_complete at warn) is reasons.failed's, which
+// follows turn_complete unless set; a normal turn end stays turn_complete's.
+func TestWantsFailed(t *testing.T) {
+	failed := wire.NotificationData{Reason: "turn_complete", Level: wire.LevelWarn}
+	done := wire.NotificationData{Reason: "turn_complete", Level: wire.LevelInfo}
+	reasons := func(r wire.NotifyReasons) wire.NotifyConfig {
+		return wire.Config{Notify: wire.NotifyConfig{Reasons: r}}.WithDefaults().Notify
+	}
+	if !Wants(reasons(wire.NotifyReasons{}), failed) {
+		t.Error("failed is off by default")
+	}
+	if Wants(reasons(wire.NotifyReasons{TurnComplete: new(false)}), failed) {
+		t.Error("failed unset pushes with turn_complete off")
+	}
+	onlyDone := reasons(wire.NotifyReasons{Failed: new(false)})
+	if Wants(onlyDone, failed) || !Wants(onlyDone, done) {
+		t.Error("failed: false must stop the error only")
+	}
+	onlyFailed := reasons(wire.NotifyReasons{TurnComplete: new(false), Failed: new(true)})
+	if !Wants(onlyFailed, failed) || Wants(onlyFailed, done) {
+		t.Error("turn_complete: false must stop the normal end only")
+	}
+}
+
 func TestClickURL(t *testing.T) {
 	for _, c := range []struct{ base, host, session, want string }{
 		{"sshtermx://open", testHostID, "", "sshtermx://open?h=" + testHostID},

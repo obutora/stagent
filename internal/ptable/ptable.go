@@ -86,6 +86,14 @@ func Take() (*Snapshot, error) {
 // Argv reads the command line of one process without a snapshot.
 func Argv(pid int) ([]string, error) { return osSource{}.Argv(pid) }
 
+// Cwd reads the working directory of one process without a snapshot (on
+// macOS through lsof: not for a hot path).
+func Cwd(pid int) (string, error) { return osSource{}.Cwd(pid) }
+
+// Owner reads the user one process runs as without a snapshot, in the form
+// of Snapshot.Owner.
+func Owner(pid int) (string, error) { return osSource{}.Owner(pid) }
+
 // Process reads one process without a snapshot: its pid, parent, name,
 // process group and terminal (Start may be zero). ok is false when it
 // cannot be read, and always on Windows.

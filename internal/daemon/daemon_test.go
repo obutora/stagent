@@ -92,6 +92,11 @@ func startDaemonAt(t *testing.T, cfg wire.Config, opts Options) *testEnv {
 		t.Fatal(err)
 	}
 	opts.Layout = l
+	if opts.PortProbe == nil {
+		// The test sessions' pids are made up: they must not pick up the
+		// ports of whatever runs with those pids.
+		opts.PortProbe = func(roots []int) ([][]wire.Port, error) { return make([][]wire.Port, len(roots)), nil }
+	}
 	if opts.Logf == nil {
 		opts.Logf = t.Logf
 	}
@@ -114,6 +119,30 @@ func (e *testEnv) stop() {
 			e.t.Error("daemon did not stop")
 		}
 	})
+}
+
+// answerAsHolder serves session id's holder address, taking each
+// connection and closing it, so the daemon finds the holder answering
+// until the returned listener closes (at the latest when the test ends).
+// It must take them: on Windows a pipe nobody accepts on stays busy, and
+// a dial waits until it gives up.
+func (e *testEnv) answerAsHolder(id string) net.Listener {
+	e.t.Helper()
+	ln, err := ipc.Listen(e.layout.HolderAddr(id))
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	e.t.Cleanup(func() { ln.Close() })
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			c.Close()
+		}
+	}()
+	return ln
 }
 
 // client connects to the daemon; notifications land in the returned channel.

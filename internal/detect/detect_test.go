@@ -302,3 +302,28 @@ func TestIdleAfterFromDaemonApplies(t *testing.T) {
 		t.Fatalf("states = %v, want %v", r.states, want)
 	}
 }
+
+// OSC 7577 reports reach OnResume whole (terminated by ST or BEL, split
+// anywhere), never as notifications; one the parser could not hold whole
+// does not.
+func TestResumeReports(t *testing.T) {
+	var got []string
+	clk := &fakeClock{now: time.Unix(1_700_000_000, 0)}
+	r := &recorder{}
+	d := New(Config{
+		Clock:    clk,
+		OnNotify: func(n Notification) { r.notes = append(r.notes, n) },
+		OnResume: func(body []byte) { got = append(got, string(body)) },
+	})
+	t.Cleanup(d.Stop)
+	for _, c := range []string{"out\x1b]75", "77;pid=1:clear=1:mac=ab\x1b", "\\x\x1b]7577;pid=2\x07"} {
+		d.Feed([]byte(c))
+	}
+	d.Feed([]byte("\x1b]7577;" + string(make([]byte, maxOSC)) + "\x07"))
+	if want := []string{"pid=1:clear=1:mac=ab", "pid=2"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("reports %q, want %q", got, want)
+	}
+	if len(r.notes) != 0 {
+		t.Fatalf("notifications %+v", r.notes)
+	}
+}

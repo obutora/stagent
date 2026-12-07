@@ -63,6 +63,7 @@ func (b *Bridge) doSpawn(p wire.SpawnParams) (*wire.SpawnResult, error) {
 	command := p.Command
 	if p.Shell {
 		command = shellCommand(env)
+		env = b.shellBrowser(env)
 	} else {
 		env = ensureOnPath(env, command[0], b.l.Home)
 	}

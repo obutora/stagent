@@ -189,7 +189,7 @@ func (s *session) turnEnd(harnessID string, pl hookPayload, cx codexChildren, no
 func (d *Daemon) childrenDoneLocked(s *session) {
 	s.track = s.track.childrenDone(d.opts.Now().UnixMilli())
 	d.recomputeLocked(s, false)
-	d.notifyLocked(s, turnCompleteNotice(d.eff.Notify.Lang, sessionLabel(s.s.Harness, s.s.Cwd)), nil)
+	d.notifyLocked(s, turnCompleteNotice(d.eff.Notify.Lang, s.label()), nil)
 }
 
 func turnCompleteNotice(lang, label string) wire.NotificationData {

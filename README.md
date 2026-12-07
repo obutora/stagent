@@ -60,6 +60,11 @@ closing the app — without tmux. On the server this runs:
   agent started inside a shell session runs, it reads that session's
   process tree every 2 s to notice when the agent quits, so the list shows
   the session as a plain shell again.
+  While an app is connected it also reads the sessions' process trees
+  every 3 s for the TCP ports they listen on (on macOS with `lsof`), so
+  the app can offer to open a dev server started in a session; the app
+  forwards the port over its own SSH connection, and stagent opens no
+  port itself.
 
 When the app reconnects it re-attaches the tab and receives only the output
 it missed (or a redraw of the screen when that is not possible). Sessions
@@ -71,11 +76,30 @@ the server:
   terminal.
 - `stagent attach [ID | --last] [--detach-key ctrl-]]` attaches your
   terminal to a session; Ctrl-] detaches (press it twice to send it).
+- `stagent open URL` opens a page in the browser of the machine the app
+  runs on (a `localhost` URL through a port the app forwards). Shells the
+  app keeps on the host have it as their `BROWSER` unless you set one, or
+  turn on `disable_shell_browser` in `config.json`.
 - `stagent run --handoff -- <command>` runs a command in your terminal as a
   session that survives that terminal: when the terminal closes, the
   session continues detached and the app can pick it up. Before the
   command starts, `stagent run` tells you in one line how many agent
   sessions are held on the host (see `stagent ls`), if any.
+- A program running in a session can say what it is doing with the
+  Program Status Protocol (OSC 7501): working, waiting for an approval or
+  an answer, done or failed, with a one-line message and progress. Such a
+  session is listed among the host's agents in the app, waiting for
+  approval when the program says so, and a done or failed program sends
+  a notification. From a shell script, `stagent status <state> [message]`
+  writes the report (flags go before the state; see PROTOCOL.md "Program
+  status"):
+
+  ```sh
+  stagent status --kind permission blocked "本番へデプロイしますか？"
+  read -r answer
+  stagent status working "デプロイしています"
+  ./deploy.sh && stagent status done "デプロイしました" || stagent status error "デプロイが失敗しました"
+  ```
 - Shell wrappers installed with `stagent integrate --shell-wrapper` make
   `claude`, `codex`, `omp`, `pi`, `copilot`, `qwen`, `opencode`, `grok` and `agy` typed in an
   interactive terminal run as `stagent run --handoff=auto -- …`, so they
@@ -88,6 +112,12 @@ the server:
   terminal instead, set `STAGENT_HANDOFF=0` in that shell, or turn on
   `disable_handoff` in `config.json` (what the app's switch sets);
   `STAGENT_HANDOFF=1` overrides the config.
+  The wrappers also mark the prompts of bash, zsh and fish 3 with OSC 133
+  (fish 4 does it itself; a shell whose prompt or terminal integration
+  marks them already is left alone): the app jumps between prompts and
+  copies one command's output, and a command that ran a minute or longer
+  (`notify.command_after_s`) notifies its end — `sleep 70; false` arrives
+  as "Stopped with an error".
 - An app that starts the agent in a shell reading its profile goes
   through the wrapper too (Orca runs it in such a PowerShell on Windows).
   `stagent integrate` puts Codex's hooks into `~/.codex`: a codex started
@@ -220,6 +250,48 @@ login shell when the
 agent exits; it keeps the stopped agent's nickname. A stopped agent stays
 listed until it is resumed, removed, continued some other way, or for 7
 days. Coding agents cannot resume or remove them.
+
+Kept shells come back too (Linux and macOS). The daemon keeps a note of
+each one with the agents: its login shell, the directory you were last in,
+its nickname and task, and the program that ran in it. After a reboot each
+is listed in the app as a stopped shell (止まったシェル) and can be
+restored: a new kept shell opens in that directory with the same nickname.
+A shell you closed in the app is not kept. A program comes back with the
+shell only when you trust it, and never twice for the same note:
+
+- A program can report how to bring itself back with the Program Resume
+  Protocol ([OSC 7577](https://www.superlogical.com/rex/docs/build/program-resume)):
+  stagent gives each kept shell a fresh `OSC7577_TOKEN`. A report counts
+  only from a process of that shell, as you, on its terminal.
+- A resume rule in `~/.ssh-term/agent/config.json` (`resume.trust`) says
+  which commands to trust, in which directories, and what to do with each
+  flag (keep, drop, refuse). Built in: `claude --resume <uuid>` (it drops
+  `--dangerously-skip-permissions`, so the session comes back with its
+  permission checks) and `pi --session <uuid>`.
+- A program that never reports, such as `ssh` or `htop`, comes back by a
+  `detect` rule that matches its command line.
+
+```json
+{
+  "resume": {
+    "auto": false,
+    "trust": {
+      "nvim": {"command": ["nvim", "-S", {"under": "~/.local/state/nvim/sessions"}]},
+      "ssh": {"command": ["ssh", {"match": "any"}], "flags": {"-A": "keep", "-p": {"action": "keep", "values": 1}}, "detect": true},
+      "claude": {"dir": "~/code"}
+    }
+  }
+}
+```
+
+Neovim reports nothing by itself; a `SessionWritePost` autocommand that
+sends `nvim -S <session file>` does it, as in Rex's
+[example](https://www.superlogical.com/rex/docs/customize/resume-rules#example-neovim-sessions).
+The list in the app tells why a program is not trusted (`no_rule`,
+`dir_not_allowed`, `flag_not_listed`, …). `resume.auto: true` restores the
+stopped shells by itself when the daemon starts after a reboot; by default
+you restore them from the app. Stopped agents are never resumed by
+themselves. See PROTOCOL.md, "Stopped shells".
 
 A nickname (呼び名) you give an agent or a kept shell in the app is kept by
 the daemon (`~/.ssh-term/agent/state/nicknames.json`, mode 0600) and shown

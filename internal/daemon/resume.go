@@ -484,7 +484,7 @@ func (d *Daemon) resumeDoneLocked(id, reason string, now int64) {
 	if reason != "" {
 		label := ""
 		if s != nil {
-			label = sessionLabel(s.s.Harness, s.s.Cwd)
+			label = s.label()
 		}
 		n := wire.NotificationData{Title: label, Body: notify.Text(d.eff.Notify.Lang, resumePhrase(reason)), Level: wire.LevelWarn, Reason: wire.ReasonResume, SessionID: id}
 		d.notifyLocked(s, n, nil)

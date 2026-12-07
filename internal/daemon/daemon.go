@@ -33,7 +33,9 @@ import (
 	"github.com/obutora/stagent/internal/loginenv"
 	"github.com/obutora/stagent/internal/notify"
 	"github.com/obutora/stagent/internal/paths"
+	"github.com/obutora/stagent/internal/ports"
 	"github.com/obutora/stagent/internal/proc"
+	"github.com/obutora/stagent/internal/resumerules"
 	"github.com/obutora/stagent/internal/rpc"
 	"github.com/obutora/stagent/internal/schedule"
 	"github.com/obutora/stagent/internal/task"
@@ -60,6 +62,14 @@ type Options struct {
 	// ProbeInterval how often it is asked.
 	AgentProbe    func([]follow.SessionAgent) ([]bool, error)
 	ProbeInterval time.Duration
+	// PortProbe returns the ports each pid's process tree listens on
+	// (default: ports.Of; see ports.go), and PortInterval how often it is
+	// asked while an app watches.
+	PortProbe    func(roots []int) ([][]wire.Port, error)
+	PortInterval time.Duration
+	// ToolInterval is how often the agents' transcripts are read for
+	// Session.last_tool while an app watches (lasttool.go).
+	ToolInterval time.Duration
 	// PushGrace: how long a passthrough session's push waits (default
 	// 15 s; tests shorten it).
 	PushGrace time.Duration
@@ -180,6 +190,8 @@ type Daemon struct {
 	tails     map[*tailSub]struct{}
 	tailing   bool
 	probing   bool
+	portsOn   bool // the ports loop runs (ports.go)
+	toolsOn   bool // the last tool loop runs (lasttool.go)
 	sweep     *time.Timer
 	closed    bool
 	// promptGens numbers holder prompt and question watches
@@ -248,13 +260,24 @@ type Daemon struct {
 	claims     map[string]stoppedClaim
 	resumed    map[string]string
 	agentsSave *time.Timer
+	// Kept shells (keptshells.go): shells the records of live kept
+	// shells, by session id; stoppedShells the stopped shells; rules the
+	// resume rules in force (config resume).
+	shells        map[string]*shellRec
+	stoppedShells []stoppedShell
+	rules         *resumerules.Rules
 
 	// relays: the relay trace (relays.go), oldest recorded first.
 	relays []relayLink
 
 	// nicknames: the nicknames of live sessions, by session id, as
-	// nicknames.json keeps them (nicknames.go).
+	// nicknames.json keeps them (nicknames.go), with the ids of those the
+	// daemon gave (autoNamed), of the sessions whose nickname is settled
+	// (settled) and of the muted sessions (muted).
 	nicknames map[string]string
+	autoNamed map[string]bool
+	settled   map[string]bool
+	muted     map[string]bool
 
 	// delegations: the delegation requests (delegations.go), oldest
 	// first; delegTimer fires the next review, noticeTimer the next look
@@ -287,6 +310,15 @@ func New(opts Options) (*Daemon, error) {
 	}
 	if opts.ProbeInterval <= 0 {
 		opts.ProbeInterval = defaultProbeInterval
+	}
+	if opts.PortProbe == nil {
+		opts.PortProbe = ports.Of
+	}
+	if opts.PortInterval <= 0 {
+		opts.PortInterval = defaultPortInterval
+	}
+	if opts.ToolInterval <= 0 {
+		opts.ToolInterval = defaultToolInterval
 	}
 	if opts.PushGrace <= 0 {
 		opts.PushGrace = defaultPushGrace
@@ -451,10 +483,14 @@ func New(opts Options) (*Daemon, error) {
 		agents:  map[string]*agentRec{},
 		claims:  map[string]stoppedClaim{},
 		resumed: map[string]string{},
+		shells:  map[string]*shellRec{},
 
 		relays: relays,
 
 		nicknames: map[string]string{},
+		autoNamed: map[string]bool{},
+		settled:   map[string]bool{},
+		muted:     map[string]bool{},
 		resumes:   map[string]*resumeRec{},
 
 		delegations: delegations,
@@ -475,6 +511,7 @@ func New(opts Options) (*Daemon, error) {
 		d.sender.SendDigest(cfg, ns)
 	})
 	d.restoreChat()
+	d.setRulesLocked()
 	d.restoreAgents()
 	d.restoreNicknames()
 	d.restoreResumes()
@@ -607,6 +644,14 @@ func (d *Daemon) Shutdown() {
 				r.prune.Stop()
 			}
 		}
+		for _, r := range d.shells {
+			if r.prune != nil {
+				r.prune.Stop()
+			}
+			if r.programs != nil {
+				r.programs.Stop()
+			}
+		}
 		conns := make([]*connState, 0, len(d.conns))
 		var holders []*rpc.Conn
 		for cs := range d.conns {
@@ -705,11 +750,13 @@ func (d *Daemon) serveConn(nc net.Conn) {
 // agent's process tree may not call (ADR 0004): those that change settings
 // or stop the daemon, those that change tasks, schedules or stopped agents
 // (or start one: stopped.claim), session.end, which ends a session,
+// session.end_later and session.end_cancel, which book or drop its end,
 // session.set_nickname, which names one, session.resume_at and
 // session.resume_cancel, which book what is typed into one, relay.record
 // and relay.forget, which change the relay trace, delegation.answer,
-// which approves or refuses an agent's delegation request (ADR 0030), and
-// delegation.dispose, which drops the notice of one.
+// which approves or refuses an agent's delegation request (ADR 0030),
+// delegation.dispose, which drops the notice of one, and browser.open,
+// which opens a page on the user's machine.
 // Hooks, holders and readers (task.list, schedule.list included) are
 // served.
 func (d *Daemon) agentRefusal(cs *connState) *wire.Error {
@@ -729,10 +776,12 @@ func (d *Daemon) handle(ctx context.Context, cs *connState, m *wire.Msg) (any, e
 		wire.MethodScheduleUpdate, wire.MethodScheduleRemove, wire.MethodSchedulePause, wire.MethodScheduleResume,
 		wire.MethodScheduleRunNow,
 		wire.MethodStoppedRemove, wire.MethodStoppedClaim, wire.MethodStoppedUnclaim,
-		wire.MethodSessionEnd, wire.MethodSessionSetNickname,
+		wire.MethodSessionEnd, wire.MethodSessionEndLater, wire.MethodSessionEndCancel, wire.MethodSessionSetNickname,
+		wire.MethodSessionSetMuted,
 		wire.MethodSessionResumeAt, wire.MethodSessionResumeCancel,
 		wire.MethodRelayRecord, wire.MethodRelayForget,
-		wire.MethodDelegationAnswer, wire.MethodDelegationDispose:
+		wire.MethodDelegationAnswer, wire.MethodDelegationDispose,
+		wire.MethodBrowserOpen:
 		if werr := d.agentRefusal(cs); werr != nil {
 			return nil, werr
 		}
@@ -771,6 +820,12 @@ func (d *Daemon) handle(ctx context.Context, cs *connState, m *wire.Msg) (any, e
 			d.holderNotify(cs, p)
 		}
 		return nil, nil
+	case wire.MethodHolderCommandDone:
+		var p wire.HolderCommandDoneParams
+		if rpc.Decode(m, &p) == nil {
+			d.holderCommandDone(cs, p)
+		}
+		return nil, nil
 	case wire.MethodHolderEnded:
 		var p wire.ClosedParams
 		if rpc.Decode(m, &p) == nil {
@@ -787,6 +842,12 @@ func (d *Daemon) handle(ctx context.Context, cs *connState, m *wire.Msg) (any, e
 		var p wire.HolderPromptGoneParams
 		if rpc.Decode(m, &p) == nil {
 			d.holderPromptShown(cs, p)
+		}
+		return nil, nil
+	case wire.MethodHolderResume:
+		var p wire.HolderResumeParams
+		if rpc.Decode(m, &p) == nil {
+			d.holderResume(cs, p)
 		}
 		return nil, nil
 	case wire.MethodHolderQuestionGone:
@@ -887,6 +948,12 @@ func (d *Daemon) handle(ctx context.Context, cs *connState, m *wire.Msg) (any, e
 			d.nudgePrivateAPI()
 		}
 		return struct{}{}, nil
+	case wire.MethodBrowserOpen:
+		var p wire.BrowserOpenParams
+		if err := rpc.Decode(m, &p); err != nil {
+			return nil, err
+		}
+		return d.browserOpen(p)
 	case wire.MethodTaskList:
 		return d.taskList(), nil
 	case wire.MethodTaskSetup:
@@ -1007,6 +1074,12 @@ func (d *Daemon) handle(ctx context.Context, cs *connState, m *wire.Msg) (any, e
 			return nil, err
 		}
 		return struct{}{}, d.setNickname(p)
+	case wire.MethodSessionSetMuted:
+		var p wire.SessionMutedParams
+		if err := rpc.Decode(m, &p); err != nil {
+			return nil, err
+		}
+		return struct{}{}, d.setMuted(p)
 
 	// agents in sessions, bridge, `stagent delegate`, `stagent mcp` →
 	// daemon (delegation requests)
@@ -1053,6 +1126,20 @@ func (d *Daemon) handle(ctx context.Context, cs *connState, m *wire.Msg) (any, e
 			return nil, err
 		}
 		return struct{}{}, d.resumeCancel(p)
+
+	// bridge → daemon (closing with undo)
+	case wire.MethodSessionEndLater:
+		var p wire.EndLaterParams
+		if err := rpc.Decode(m, &p); err != nil {
+			return nil, err
+		}
+		return d.endLater(p)
+	case wire.MethodSessionEndCancel:
+		var p wire.SessionRef
+		if err := rpc.Decode(m, &p); err != nil {
+			return nil, err
+		}
+		return struct{}{}, d.endCancel(p)
 
 	// install / doctor → daemon
 	case wire.MethodDaemonStatus:
@@ -1213,11 +1300,12 @@ func (d *Daemon) watch(cs *connState, id *int64, p wire.WatchParams) {
 		missed = []wire.Event{}
 	}
 	res := wire.WatchResult{
-		Sessions:  d.sessionListLocked(),
-		Approvals: d.approvalListLocked(),
-		Unwrapped: d.unwrappedListLocked(),
-		Tasks:     d.taskListLocked(),
-		Stopped:   d.stoppedListLocked(),
+		Sessions:      d.sessionListLocked(),
+		Approvals:     d.approvalListLocked(),
+		Unwrapped:     d.unwrappedListLocked(),
+		Tasks:         d.taskListLocked(),
+		Stopped:       d.stoppedListLocked(),
+		StoppedShells: d.stoppedShellListLocked(),
 
 		Delegations: d.delegationListLocked(),
 		Seq:         d.log.Seq(),
@@ -1233,6 +1321,8 @@ func (d *Daemon) watch(cs *connState, id *int64, p wire.WatchParams) {
 	// after this snapshot.
 	cs.outLocked().push(&wire.Msg{ID: id, Result: b})
 	d.watchers[cs] = struct{}{}
+	d.startPortsLocked()
+	d.startToolsLocked()
 }
 
 // ---------------------------------------------------------------------------
@@ -1322,6 +1412,9 @@ func (d *Daemon) configSet(patch json.RawMessage) (wire.ConfigResult, error) {
 	if cp := c.Notify.ClickPage; cp != "" && !notify.ValidClickPage(cp) {
 		return wire.ConfigResult{}, wire.Errorf(wire.ErrBadRequest, "notify.click_page must be an absolute https URL with no query or fragment")
 	}
+	if _, warnings := resumerules.Parse(c.Resume.Defaults, c.Resume.Trust, d.layout.Home); len(warnings) > 0 {
+		return wire.ConfigResult{}, wire.Errorf(wire.ErrBadRequest, "%s", strings.Join(warnings, "; "))
+	}
 	if err := validRepos(p, c.Repos); err != nil {
 		return wire.ConfigResult{}, wire.Errorf(wire.ErrBadRequest, "repos: %v", err)
 	}
@@ -1333,6 +1426,13 @@ func (d *Daemon) configSet(patch json.RawMessage) (wire.ConfigResult, error) {
 	d.cfg, d.eff = c, c.WithDefaults()
 	after := d.eff.Usage.PrivateAPI
 	d.sender.Reconfigure(d.eff.Notify)
+	d.setRulesLocked()
+	if stoppedServed {
+		// The rules judge the stopped shells' programs anew.
+		d.broadcastLocked(wire.NotifyStoppedUpdated, wire.StoppedUpdatedParams{
+			Stopped: d.stoppedListLocked(), Shells: d.stoppedShellListLocked(),
+		})
+	}
 	r := d.eff.Retention
 	if err := d.log.SetRetention(r.EventsMax, time.Duration(r.EventsDays)*24*time.Hour); err != nil {
 		d.logf("daemon: event log retention: %v", err)

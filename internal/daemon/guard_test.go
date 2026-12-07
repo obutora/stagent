@@ -44,7 +44,7 @@ func errCode(err error) string {
 // preview included), but not change settings, presence or notifications,
 // create, update, remove, pause, resume or run a schedule now, remove,
 // claim or unclaim a stopped agent, end or name a session, book or cancel
-// its resume at reset, nor stop the daemon.
+// its resume at reset or its end, nor stop the daemon.
 func TestAgentRefusedMethods(t *testing.T) {
 	e := startDaemon(t, fastConfig(), Options{Guard: guardAs("claude")})
 	c, _ := e.client()
@@ -77,6 +77,10 @@ func TestAgentRefusedMethods(t *testing.T) {
 		{wire.MethodSessionSetNickname, wire.SessionNicknameParams{ID: "0123456789abcdef", Nickname: "x"}},
 		{wire.MethodSessionResumeAt, wire.ResumeAtParams{ID: "0123456789abcdef"}},
 		{wire.MethodSessionResumeCancel, wire.SessionRef{ID: "0123456789abcdef"}},
+		{wire.MethodSessionEndLater, wire.EndLaterParams{ID: "0123456789abcdef", AfterMs: 1000}},
+		{wire.MethodSessionEndCancel, wire.SessionRef{ID: "0123456789abcdef"}},
+		{wire.MethodSessionSetMuted, wire.SessionMutedParams{ID: "0123456789abcdef", Muted: true}},
+		{wire.MethodBrowserOpen, wire.BrowserOpenParams{URL: "https://example.com/"}},
 	} {
 		if err := do(m.method, m.params); errCode(err) != wire.ErrAgentRefused {
 			t.Errorf("%s from an agent: %v, want %s", m.method, err, wire.ErrAgentRefused)

@@ -39,6 +39,15 @@ const (
 	// nickname (SessionNicknameParams → {}); refused to coding agents'
 	// process trees.
 	MethodSessionSetNickname = "session.set_nickname"
+	// session.set_muted (since 0.32.0) mutes or unmutes a session
+	// (SessionMutedParams → {}): a muted session raises no notification;
+	// refused to coding agents' process trees.
+	MethodSessionSetMuted = "session.set_muted"
+	// browser.open (since 0.32.0; `stagent open`) sends a URL for the
+	// watching apps to open on their own machine (BrowserOpenParams →
+	// BrowserOpenResult); refused to coding agents' process trees. The
+	// app never calls it: the bridge does not forward it.
+	MethodBrowserOpen = "browser.open"
 
 	// Notifications (server → app).
 	NotifyEvent          = "event"           // Event
@@ -50,6 +59,8 @@ const (
 	NotifyTranscript     = "transcript"      // TranscriptParams
 	// NotifyUnwrappedUpdated carries the whole current list.
 	NotifyUnwrappedUpdated = "unwrapped.updated" // UnwrappedUpdatedParams
+	// NotifyOpenURL asks the app to open a URL (browser.open).
+	NotifyOpenURL = "open_url" // BrowserOpenParams
 )
 
 // DaemonMethods are forwarded by the bridge to the daemon.
@@ -66,8 +77,11 @@ var DaemonMethods = map[string]bool{
 	MethodUsageGet:            true,
 	MethodStoppedRemove:       true,
 	MethodSessionSetNickname:  true,
+	MethodSessionSetMuted:     true,
 	MethodSessionResumeAt:     true,
 	MethodSessionResumeCancel: true,
+	MethodSessionEndLater:     true,
+	MethodSessionEndCancel:    true,
 	MethodRelayRecord:         true,
 	MethodDelegationAnswer:    true,
 	MethodDelegationGet:       true,
@@ -155,6 +169,10 @@ type WatchResult struct {
 	// newest found_at first; stopped.updated replaces the list. Older
 	// stagent versions omit it.
 	Stopped []StoppedAgent `json:"stopped"`
+	// StoppedShells: the stopped shells (Linux and macOS; empty
+	// elsewhere), newest found_at first; stopped.updated replaces the list
+	// with the stopped agents. Older stagent versions omit it.
+	StoppedShells []StoppedShell `json:"stopped_shells"`
 	// Delegations: the delegation requests (Linux and macOS; empty
 	// elsewhere), oldest first; delegation.changed follows the changes.
 	// Older stagent versions omit it.
@@ -204,6 +222,9 @@ type AttachResult struct {
 	// Resumed: the first output item is the missed range [since, offset)
 	// (reset false) instead of a snapshot.
 	Resumed bool `json:"resumed"`
+	// ID is the session attached when it is not the one asked for: the
+	// one a stopped shell was restored as (the bridge).
+	ID string `json:"id,omitempty"`
 }
 
 // OutputParams carries terminal bytes to an attached client. When Reset is
@@ -368,12 +389,31 @@ type PresenceSetParams struct {
 	Foreground bool `json:"foreground"`
 }
 
+// BrowserOpenParams is browser.open and the open_url notification: URL
+// is an http or https URL, SessionID the session it was opened from
+// (`stagent open` reads STAGENT_SESSION_ID; omitted outside a session).
+type BrowserOpenParams struct {
+	URL       string `json:"url"`
+	SessionID string `json:"session_id,omitempty"`
+}
+
+// BrowserOpenResult tells how many apps the URL went to (0: none watches).
+type BrowserOpenResult struct {
+	Apps int `json:"apps"`
+}
+
 // SessionNicknameParams is session.set_nickname: Nickname is the session's
 // new nickname, which the daemon trims ("": none). Also the
 // holder.nickname notification, with the nickname as the daemon keeps it.
 type SessionNicknameParams struct {
 	ID       string `json:"id"`
 	Nickname string `json:"nickname"`
+}
+
+// SessionMutedParams is session.set_muted.
+type SessionMutedParams struct {
+	ID    string `json:"id"`
+	Muted bool   `json:"muted"`
 }
 
 type ConfigResult struct {
@@ -422,6 +462,11 @@ const (
 	// started with shown (HolderPromptWatchParams.Shown) looks for came on
 	// the screen. Its watch goes on, to report when it leaves.
 	MethodHolderPromptShown = "holder.prompt_shown"
+	// notification, HolderCommandDoneParams: a shell command of the
+	// session ended (OSC 133 C … D). The daemon notifies the ones that ran
+	// for NotifyConfig.CommandAfterS or longer; daemons that predate it
+	// ignore it.
+	MethodHolderCommandDone = "holder.command_done"
 
 	// hook → daemon (one request per connection)
 	// Answers {} once the daemon applied the event; a PermissionRequest of a
@@ -600,6 +645,9 @@ type SessionPatch struct {
 	Mode        *string `json:"mode,omitempty"` // passthrough → detached on handoff
 	Attached    *bool   `json:"attached,omitempty"`
 	Focused     *bool   `json:"focused,omitempty"`
+	// Program replaces Session.Program; an empty one (no root, no
+	// children) removes it.
+	Program *ProgramStatus `json:"program,omitempty"`
 }
 
 // HolderNotifyParams is a notification the program itself emitted (OSC 9 /
@@ -609,6 +657,14 @@ type HolderNotifyParams struct {
 	Title string `json:"title,omitempty"`
 	Body  string `json:"body,omitempty"`
 	Bell  bool   `json:"bell,omitempty"`
+}
+
+// HolderCommandDoneParams is a shell command that ended: OSC 133 C started
+// it and OSC 133 D ended it. ExitCode is nil when D carried none.
+type HolderCommandDoneParams struct {
+	ID         string `json:"id"`
+	ExitCode   *int   `json:"exit_code,omitempty"`
+	DurationMs int64  `json:"duration_ms"`
 }
 
 type HookEventParams struct {

@@ -62,6 +62,8 @@ its parents were more than 256 deep or kept changing (ADR 0004). A
 holder answers whatever such a connection asks first with it and closes
 the connection; the daemon refuses `config.set`, `presence.set`,
 `notify.test`, `daemon.shutdown`, `session.set_nickname` (since 0.29.0),
+`session.end_later`, `session.end_cancel`, `session.set_muted` and
+`browser.open` (since 0.32.0),
 the methods that change tasks
 (`task.register`, `task.progress`, `task.forget`, `task.setup`,
 `task.await_setup`) and those that change
@@ -125,7 +127,7 @@ created its stdin pipe — the app — ends.
 - Apart from `host_id` (below), a key missing from an answer is read as
   its default, never as a sign of an older host. A method an older host
   answers `unknown_method` (`host_screen.*`, `usage.get`,
-  `session.set_nickname`, `session.resume_at`) is shown as needing the stagent update only as
+  `session.set_nickname`, `session.resume_at`, `session.end_later`, `session.set_muted`) is shown as needing the stagent update only as
   a safety net: such a host is older than the pin and is updated as a
   whole anyway.
 - `protocol` stays 1. Raising it would make every app already released
@@ -172,6 +174,7 @@ created its stdin pipe — the app — ends.
 | `worktree.watch` | `{add?, remove?}` | `{watch_folders[]}` — see "Worktrees" |
 | `worktree.remove` | `{path, force?, stop_sessions?, dry_run?}` | `{changes[]?, changes_truncated?, unpushed?, sessions[]?, kept_branch?, bytes?, entries[{name, bytes, dir}]?, removed_parent?}` — see "Worktrees" |
 | `stopped.resume` | `{id, cols, rows, env?{}}` | `{session, existed}` — continues a stopped agent in a new kept shell (since 0.21.0; see "Stopped agents") |
+| `stopped.restore` | `{id, cols, rows, env?{}, shell_only?}` | `{session, existed}` — brings a stopped shell back in a new kept shell, with the program the rules trust (since 0.32.0; see "Stopped shells") |
 | `relay.prepare` | `{session_id? \| harness+conversation_id?, target, source_agent, source_host, memo?, memo_timeout_ms?, instruction?, lang?}` | `{relay_id, size?, sha256?, source, parts, memo}` — builds a relay's package on the relay source (since 0.26.0; see "Relay") |
 | `relay.read` | `{relay_id, offset, max_bytes?}` | `{data, eof?}` — one chunk of the package (see "Relay") |
 | `relay.receive` | `{relay_id, size, sha256}` | `{received}` — the relay target gets ready to take a package (see "Relay") |
@@ -237,6 +240,20 @@ command and exit). `command` must then be empty or absent (`bad_request`
 otherwise). This is how a terminal tab runs its shell in a persistent
 session: it outlives the SSH connection and is re-attached later.
 
+A kept shell — `shell: true`, a task opened as a terminal
+(`task.create` without a command) and a restored stopped shell
+(`stopped.restore`) — gets `BROWSER` (since 0.32.0): the
+bridge writes a launcher `bin/stagent-open` (`bin/stagent-open.cmd` on
+Windows) that runs `stagent open` with its arguments, and points
+`BROWSER` at it, so a program in the shell that opens a page (a dev
+server, `gh auth login --web`) opens it on the app's machine (see `stagent
+open` under "Command-line tools"). It is one program rather than
+`stagent open`, as tools read `BROWSER` as a command line differently
+(vite runs it whole). A `BROWSER` already in the environment (the login
+shell's, the bridge's or the app's `env`) stays, and `config.json`'s
+`disable_shell_browser` (default false) leaves it unset; either applies
+to shells started after it.
+
 A holder whose command is a bare `powershell.exe` or `pwsh.exe` (no
 arguments; Windows only) starts it with `-NoExit -EncodedCommand <hook>`:
 after the profiles, the prompt function is wrapped so that each prompt
@@ -283,7 +300,9 @@ announces the `worktree.*` methods (see "Worktrees"); a stagent before it
 answers them `unknown_method`. `stopped_agents` (Linux and macOS, since
 0.21.0) announces the stopped agents: `watch`'s `stopped`,
 `stopped.updated`, `stopped.remove` and `stopped.resume` (see "Stopped
-agents"); on any other OS `watch`'s `stopped` is always empty and the
+agents"), and since 0.32.0 the stopped shells too: `watch`'s
+`stopped_shells`, `stopped.updated`'s `shells` and `stopped.restore` (see
+"Stopped shells"); on any other OS both lists are always empty and the
 methods answer `unsupported`. `relay` (every OS, since 0.26.0) announces
 the `relay.*` methods, `relay.progress`, `Session.relay`,
 `Conversation.relay` and `Task.relay_id` (see "Relay"); a stagent before
@@ -1001,23 +1020,157 @@ for `session.spawn` (the harness's command looked up in the tool
 directories too; `env` entries override), running
 
 ```
-["/bin/sh", "-c", "trap : INT; <resume argv>; exec '<login shell>' -l"]
+["/bin/sh", "-c", "trap : INT; /usr/bin/env -- \"$@\"; exec \"$0\" -l", "<login shell>", <resume argv>...]
 ```
 
+(since 0.32.0; before, the resume argv went into the script's text).
 `<resume argv>` continues the conversation the way the app's resume does:
 `claude --resume <id>`, `codex resume <id>`, `copilot --resume=<id>`, `omp
 --resume <id>`, `pi --session <id>`, `qwen --resume <id>`, `opencode --standalone
 --session <id>`, `grok --resume <id>`, `agy --conversation <id>` (the harness
 registry's `Resume`); the
 `conversation_id` must match `^[A-Za-z0-9][A-Za-z0-9._-]*$`
-(`bad_request` otherwise). When the agent exits, the user is left in their
-login shell (`SHELL` of that environment, `/bin/sh` when unset) in the same
-session. `trap : INT` keeps the wrapper going when a SIGINT reaches the
-process group (zsh's `-c` would otherwise drop the rest). The answer is
+(`bad_request` otherwise). Each element reaches the program as one
+argument: `/usr/bin/env` looks the program up on `PATH`, so no shell
+function, alias or builtin takes its place, and nothing is read as shell
+source. When the agent exits, the user is left in their login shell
+(`SHELL` of that environment, `/bin/sh` when unset) in the same session:
+it is a kept shell (see "Stopped shells"). `trap : INT` keeps the wrapper
+going when a SIGINT reaches the process group (zsh's `-c` would otherwise
+drop the rest). The answer is
 `{session, existed: false}`; the stopped agent leaves the list
 (`stopped.updated`) once the new session registers. The new session has
 the stopped agent's `nickname` (since 0.29.0; in the answer too), see
 "Nicknames". A failure to start releases the claim (`stopped.unclaim`).
+
+#### Stopped shells (`stopped.restore`, OSC 7577, resume rules)
+
+(Since 0.32.0, #2169, capability `stopped_agents`, Linux and macOS.) A
+kept shell (保持シェル) is a session whose command is the user's login
+shell — `<shell> -l` or the shell alone, for a shell named `ash`, `bash`,
+`csh`, `dash`, `elvish`, `fish`, `ksh`, `mksh`, `nu`, `oksh`, `pdksh`,
+`sh`, `tcsh`, `xonsh`, `yash` or `zsh` (`session.spawn {shell: true}`, a
+task opened as a terminal) — or the form above, a program followed by
+the login shell (a resumed stopped agent, a restored stopped shell).
+Schedule runs are not. After the host restarts, each kept shell is a
+stopped shell (止まったシェル; `StoppedShell` below), which
+`stopped.restore` brings back in its last directory, with its nickname
+and, when the resume rules trust it, the program that ran in it.
+
+**What a kept shell records.** Its holder (not as root) gives the shell
+a fresh random token in `OSC7577_TOKEN` (32 characters of
+`[A-Za-z0-9_-]`; a token in the holder's own environment is never passed
+on, and no other session gets one) and reads the program resume reports
+of the Program Resume Protocol
+(<https://www.superlogical.com/rex/docs/build/program-resume>) in the
+shell's output: `ESC ] 7577 ; pid=<pid>:time=<unix s>:argv=<base64>,…:cwd=<base64>?:mac=<sha256 hex>
+ST`, or `clear=1` in place of `argv`. A report whose `mac` (SHA-256 of
+the body before `:mac=`, `:` and the token) or `time` (60 s either way of
+the host clock; not earlier than the last report accepted for the same
+`pid`) fails is ignored; one that does not parse strictly, is longer
+than 4096 bytes (the whole sequence) or has more than 128 `argv`
+elements, or `need`s a key other than `pid`, `time`, `mac`, `argv`, `cwd`,
+`clear`, `need`, is rejected: the record of its `pid` goes. An accepted
+report counts only from a process of this shell: it must run, as the
+same user, on the same terminal, and descend from the shell; otherwise
+it is refused like a rejected one. Its record keeps the reported `argv`
+and `cwd` (or the process's directory), the process's name, start time
+and command line as the OS shows it, whether that process is not the
+program `argv` starts (`program_differs`: its command line names the
+program's base name in none of its first three elements, so `node
+/opt/homebrew/bin/claude` is `claude`), and whether a program other
+than a shell or the program itself runs between it and the shell
+(`wrapped`, a sandbox). The holder also records the program found in
+front of the shell for two looks in a row (it looks every 2 s; the
+foreground process group's leader, by its command line and directory),
+for the `detect` rules below, and after input reads the shell's own
+directory again (Linux `/proc`, macOS `lsof`; OSC 7 is not used: no
+token protects it). A record whose process exits, or whose pid another
+process took, is marked ended. The holder sends all of it to the daemon
+(`holder.resume`, local IPC) at each change and after registering.
+
+The daemon keeps a record of every live kept shell — its login shell,
+last directory, `nickname`, `task_id`, `started_at` and program records —
+in `state/agents.json` (`shells`, `stopped_shells`), with the agents. A
+program record that ended counts 4 s longer (it may go down with the
+host just before its shell). A kept shell hung up by the app (closing
+the tab) goes at once; one that ends otherwise keeps its record 30 s,
+as an agent's does. When the daemon starts after a reboot every record
+is a stopped shell with `reason: reboot`; in the same boot a kept shell
+whose holder went away is one with `reason: lost`. A session whose agent
+became a stopped agent is listed as that stopped agent only (resuming it
+gives the kept shell back). Stopped shells are listed (`watch`'s
+`stopped_shells`, `stopped.updated`'s `shells`, newest `found_at` first,
+then newest `started_at`) until restored, removed (`stopped.remove`) or 7
+days after `found_at`.
+
+**Resume rules** (`config.json` `resume.trust`, after Rex's resume rules,
+<https://www.superlogical.com/rex/docs/customize/resume-rules>) decide
+whether a program comes back; a report is never taken on trust. A rule
+has a `command` (its first element the program's name — matching that
+name only — or full path, or a list of them; each later one a word, a
+list of words, or a matcher `{"match": "uuid"|"id"|"name"|"any",
+"prefix"?}` or `{"under": "<dir>"}`: an absolute path strictly inside the
+directory, never with `..`, checked again with symbolic links followed
+right before a restore), optional `flags` (`{"<flag>": "keep"|"drop"|"refuse"|false
+| {"action", "values": "none"|1|"optional"|"many"}}`), `dir` (one
+directory or a list; the program's directory must be one of them or
+below), `except` (subcommands, the first plain argument, that mean there
+is nothing to bring back; needs `flags`) and `detect` (true: the rule
+also brings back a program that never reports, found in front of the
+shell by its command line; `{"match": "any"}` works only there). `~`
+stands for the home directory in `dir` and `under`. A reported command
+matches the rule whose `command` it starts with; a rule without `flags`
+trusts exactly its command (more is `flags_differ`), one with `flags`
+reads the program's own command line: a flag it does not list or
+refuses keeps the program from coming back (`flag_not_listed`), values
+that do not fit are `flag_value`, the flags it keeps come back after the
+rule's command, the others, any plain argument and everything after `--`
+do not. A detected command line must be the rule's command word for word
+with only listed flags around it (`extra_argument` otherwise) and comes
+back under the rule's name for the program. The built-in rules are
+`claude` (`claude --resume <uuid>`; it keeps the flags that shape a
+session such as `--model`, `--permission-mode`, `--add-dir`, drops those
+that pick a session or start a task such as `--continue`, `--resume`,
+`--worktree` — and `--dangerously-skip-permissions` and
+`--allow-dangerously-skip-permissions`, so the session comes back with
+its permission checks; any other flag, `--print` for one, and the
+subcommands `mcp`, `ultrareview`, `attach`, `agents`, `auth`, `doctor`,
+`install`, `plugin`, `setup-token`, `update` keep it from coming back)
+and `pi` (`pi --session <uuid>`, no flags). `resume.defaults: false`
+leaves them out; `resume.trust.<name>: false` removes one; an entry
+without `command` changes the built-in rule of its name (`dir`,
+`except`, and `flags` flag by flag: `{"claude": {"flags":
+{"--dangerously-skip-permissions": "keep"}}}` brings it back); one with
+`command` is a whole rule. `config.set` refuses a rule with a mistake
+(`bad_request` naming it); one found in `config.json` is left out with a
+warning in the daemon's log. The reasons a program is not trusted:
+`no_rule`, `dir_not_allowed`, `flag_not_listed`, `flag_value`,
+`word_excepted`, `extra_argument`, `flags_differ`, `program_differs`,
+`wrapped`, `launch_unreadable`. A reported program wins over a detected
+one; a detected one no `detect` rule names is not listed.
+
+`stopped.restore {id, cols, rows, env?, shell_only?}` runs on the spawn
+queue, refused with `agent_refused` to a coding agent's process tree and
+`unsupported` off Linux and macOS. The daemon claims the stopped shell as
+for `stopped.resume` (`busy`, `not_found`; a session an earlier claim
+started is answered with `existed: true`) and decides what to start: the
+program runs when the rules in force trust it, it was not tried before,
+`shell_only` is not set and the directory its report named (if any)
+still exists — and is then marked tried and saved before anything
+starts, so that no record is tried twice, even after a crash. The new
+detached session starts in the program's directory (or else the shell's,
+or the home directory when that is gone), tied to its `task_id`, with
+the login shell's environment as for `session.spawn`, running
+`[<login shell>, "-l"]` or the form above with the program's command. It
+has the stopped shell's `nickname` and muting; the stopped shell leaves the list
+once the session registers. A failure to start releases the claim.
+
+**Restoring by itself.** `resume.auto` (default false) has the daemon
+restore the stopped shells a reboot left, as `stopped.restore` would, as
+soon as it starts again (the login service starts it at login; without
+it, when an app connects). Stopped agents are never resumed by
+themselves (an agent costs API usage).
 
 #### Relay (`relay.*`)
 
@@ -2295,7 +2448,7 @@ not decode. An older stagent answers `host_screen.keyframe`
 | method | params | result |
 |---|---|---|
 | `session.info` | `{id}` | `Session` |
-| `session.attach` | `{id, mode: "raw"\|"screen", fps?, since?}` | `{cols, rows, width_px?, height_px?, mode, offset, resumed}` then `output` / `resize` / `closed` notifications |
+| `session.attach` | `{id, mode: "raw"\|"screen", fps?, since?}` | `{cols, rows, width_px?, height_px?, mode, offset, resumed, id?}` then `output` / `resize` / `closed` notifications |
 | `session.detach` | `{id}` | `{}` |
 | `session.input` | `{id, text?, paste?, keys?[], submit?, local?}` | `{}`; `menu_open` for a chat message (`paste` and `submit`) while a menu is on the screen, or one shown before the message's turn to be written |
 | `session.resize` | `{id, cols, rows, width_px?, height_px?, force?}` | `{}`; `not_size_owner` for a passthrough session without `force`; `bad_request` for a size under 1 or negative pixels |
@@ -2319,13 +2472,35 @@ On `reset: true` the client clears screen and scrollback before writing
 session size changes; the client resizes its terminal to exactly that
 size. `closed {id, exit_code}` ends the stream.
 
+Attaching to a stopped shell (since 0.32.0, #2169). When no holder
+answers the `id` of `session.attach` and the id is a stopped shell's, or
+one a `stopped.restore` or `stopped.resume` already started a session for,
+the bridge attaches to the session it lives on as instead: the one
+already started, or a new one restoring the stopped shell as
+`stopped.restore` with no `shell_only` would (its claim, the resume rules
+in force and its tried program; 80×24 until the client resizes). The
+result's `id` names that session, and the stream starts afresh (`since`
+is dropped); the client takes the new id for the tab or pane from then
+on: its `output`, `resize` and `closed` and every later call. `id` is
+absent when the session attached is the one asked for. A stopped agent's
+id that no resume started a session for stays `not_found`
+(`stopped.resume` brings it back). A bridge before 0.32.0 answers
+`not_found`.
+
 A raw snapshot leaves the client's terminal in the state the program's next
 bytes expect: cursor position and visibility, pen, scroll region, autowrap,
 the alternate screen, and (`persist`) the input modes — DECCKM (`?1`),
 mouse tracking (`?9`, `?1000`, `?1002`, `?1003`), mouse encodings
 (`?1005`, `?1006`, `?1015`), focus events (`?1004`) and bracketed paste
 (`?2004`): every one of them the program has off is reset (`CSI ? … l`),
-then every one it has on is set (`CSI ? … h`).
+then every one it has on is set (`CSI ? … h`). It also writes the prompt
+marks (OSC 133 `A`, `B`, `C`, `D ; <exit code>`, since 0.32.0) the main
+screen's lines carry, at the cells they were written at, so a client that
+keeps marks knows the prompts on the screen as well as those in the
+scrollback, whose raw bytes carry them. The holder follows a mark as its
+line scrolls up and forgets it once the line leaves the screen; erasing
+the display (`CSI J`) forgets those of the lines it clears, a full reset
+all of them, and marks written on the alternate screen are ignored.
 
 Stream positions (`persist`, raw mode). Every byte the program writes has a
 position in the session's output stream, the same offsets as
@@ -2498,7 +2673,7 @@ max 1 MiB.
 
 | method | params | result |
 |---|---|---|
-| `watch` | `{since}` | `{sessions[], approvals[], unwrapped[], tasks[], stopped[], delegations[], seq, missed[], truncated}` then `event` / `session.updated` / `session.removed` / `unwrapped.updated` / `task.updated` / `task.removed` / `stopped.updated` / `delegation.changed` notifications |
+| `watch` | `{since}` | `{sessions[], approvals[], unwrapped[], tasks[], stopped[], stopped_shells[], delegations[], seq, missed[], truncated}` then `event` / `session.updated` / `session.removed` / `unwrapped.updated` / `task.updated` / `task.removed` / `stopped.updated` / `delegation.changed` notifications |
 | `sessions.list` | – | `{sessions[]}` |
 | `conversations.list` | `{harness?[], limit?}` | `{conversations[]}` |
 | `transcript.get` | `{session_id? \| harness+conversation_id? \| path?, limit?, before?}` | `{path, harness, messages[], cursor}`; a `path`, and the `transcript_path` a session's hooks reported, are read only in a harness's transcript directory (a session's: its harness's). A `path` elsewhere: `bad_request`; a session's elsewhere: its conversation id is looked up instead, else `not_found` |
@@ -2510,8 +2685,11 @@ max 1 MiB.
 | `notify.test` | `{channels?: ["ntfy" \| "webhook" \| "chat"]}` | `{}`; pushes a test right away to the enabled channels among `channels` (absent or empty: every enabled channel) and emits a `notification` event (reason `test`); `bad_request` for a channel name not in the list; `not_configured` (nothing sent, no event) when none of them is enabled; `unavailable` with the failure when a channel failed |
 | `presence.set` | `{foreground}` | `{}`; the app is (not) in the foreground (see "Push notifications") |
 | `session.set_nickname` | `{id, nickname}` | `{}` — sets the session's nickname (`Session.nickname`; an empty one removes it; since 0.29.0, see "Nicknames"); `bad_request` for a line break, a control character or more than 40 characters, `not_found` for an unknown session; refused with `agent_refused` to a coding agent's process tree |
+| `session.set_muted` | `{id, muted}` | `{}` — mutes or unmutes the session (`Session.muted`; since 0.32.0, see "Muting"): a muted session raises no notification; `bad_request` for an empty id, `not_found` for an unknown session; refused with `agent_refused` to a coding agent's process tree |
 | `session.resume_at` | `{id, at?}` | `ResumeBooking` — books (again) the resume at reset of a session stopped on a limit window (`Session.limit_stop`; since 0.31.0, see "Resume at reset"); `at` (unix ms) absent: the reset and a margin; `not_found` for a session not live, `bad_request` for one with no limit stop, with no reset known and no `at`, or an `at` before the reset; refused with `agent_refused` to a coding agent's process tree |
 | `session.resume_cancel` | `{id}` | `{}` — drops the session's booking, or the result of its last one (since 0.31.0); `not_found` for an unknown session; refused with `agent_refused` to a coding agent's process tree |
+| `session.end_later` | `{id, after_ms}` | `{ends_at}` — books (again) the end of a live session `after_ms` (1 to 3600000) from now, by the host's clock; `ends_at` (unix ms) is also `Session.ends_at` (since 0.32.0, see "Closing with undo"); `bad_request` for an `after_ms` out of range, `not_found` for a session not live; refused with `agent_refused` to a coding agent's process tree |
+| `session.end_cancel` | `{id}` | `{}` — drops the session's booked end (nothing for a session with none; since 0.32.0); `not_found` for a session not live; refused with `agent_refused` to a coding agent's process tree |
 | `task.list` | – | `{tasks[]}` — every task, in the order they were created (see "Tasks") |
 | `task.setup` | `{id, hash, run?}` | `{}`; runs (`run`) or skips the `scripts.setup` a preparing task waits on (`Task.setup_pending`, named by its `hash`; see "Creating a task"); refused with `agent_refused` to a coding agent's process tree |
 | `schedule.list` | – | `{schedules[]}` — every schedule as `ScheduleEntry`, in the order they were created (see "Schedules"; `schedules`) |
@@ -2524,12 +2702,13 @@ max 1 MiB.
 | `schedule.run_now` | `{id}` | the run started (`trigger: now`); `busy` while the previous run runs; refused to a coding agent's process tree |
 | `schedule.output` | `{id, run_id, session_id?, before?, max_bytes?}` | `{data, start, end, first, gone?}` — a page of a try's output (`session_id`; omitted: the newest try) from the disk, as `session.scrollback`; `gone: true` once it is no longer kept |
 | `usage.get` | `{tz?, from?, to?, refresh_limits?, daily?}` | `{scanning, scanned_at?, counted[], days[], sessions[], limits[], conversations[], daily[]?}` — the tokens the agents spent on this host, by calendar day of `tz` (since 0.19.0, #1557; see "Usage"), and the limit windows measured (`limits`, since 0.19.0, #1559; see "Limit windows"). `refresh_limits: true` (since 0.19.0, #1563): the usage screen was opened, call the private API if allowed (see "Private API") |
-| `stopped.remove` | `{id}` | `{}` — the stopped agent taken off the list (nothing when it is not listed; since 0.21.0, see "Stopped agents"); refused to a coding agent's process tree |
+| `stopped.remove` | `{id}` | `{}` — the stopped agent (or, since 0.32.0, stopped shell) taken off the list (nothing when it is not listed; since 0.21.0, see "Stopped agents"); refused to a coding agent's process tree |
 | `relay.record` | `{relay_id, role, local, peer}` | `{}` — records one end of a relay's trace (since 0.26.0, see "Relay"); refused to a coding agent's process tree |
 | `delegation.answer` | `{id, approve, lang?}` | `{delegation}` — approves (starts the child) or refuses a pending delegation request; the first answer counts, a later one is `closed` (since 0.31.0, see "Delegation requests"); refused to a coding agent's process tree |
 | `delegation.get` | `{id}` | `Delegation` (since 0.31.0) |
 | `delegation.list` | `{mine?}` | `{delegations[]}` — oldest first (since 0.31.0) |
 | `delegation.dispose` | `{id}` | `{delegation}` — drops the notice of a closed request that has not reached its parent (`notice.state` `disposed`); a notice not `pending` (none yet, being typed, delivered, disposed) is `closed` (since 0.31.0, see "Delegation requests"); refused to a coding agent's process tree |
+| `browser.open` | `{url, session_id?}` | `{apps}` — sends `url` (http or https, else `bad_request`) to the watching apps as `open_url`: to those whose `presence.set` says they are in the foreground when any is, else to every one; `apps` is how many (0: none watches). `session_id` is the session it was opened from. Not forwarded by the bridge: `stagent open` calls it on the daemon's socket (since 0.32.0); refused with `agent_refused` to a coding agent's process tree |
 
 Nothing in the protocol answers an approval: the program's own screen does
 (the PC, Claude's Remote Control, or a client typing the option's key with
@@ -2554,6 +2733,13 @@ and for how long. A stagent before 0.4.0 omits the field.
 and macOS), and `stopped.updated` replaces the whole list whenever it
 changes. See "Stopped agents". A stagent before 0.21.0 omits the field.
 
+`stopped_shells` (since 0.32.0) lists the stopped shells (`StoppedShell`,
+newest `found_at` first; GLOSSARY 止まったシェル; empty on hosts other than
+Linux and macOS), and `stopped.updated`'s `shells` replaces the whole
+list whenever it changes — and whenever `config.set` changes the resume
+rules, which judge the programs anew. See "Stopped shells". A stagent
+before 0.32.0 omits the field.
+
 `delegations` (since 0.31.0) lists the delegation requests (`Delegation`,
 oldest first; GLOSSARY 委譲の頼み; empty on hosts other than Linux and
 macOS), and `delegation.changed {delegation}` carries each one added or
@@ -2561,15 +2747,24 @@ changed. See "Delegation requests". A stagent before 0.31.0 omits the
 field.
 
 The daemon's local IPC (not forwarded from the app) has two methods for
-the bridge's `stopped.resume`, both refused with `agent_refused` to a
-coding agent's process tree and `unsupported` off Linux and macOS:
-`stopped.claim {id, session_id}` → `{agent?, session?}` — `session`: the
-live session that carries the stopped agent's conversation (or that an
-earlier claim's session started), start nothing; `agent`: the stopped
-agent, now claimed for `session_id` until that session registers (which
-drops it from the list) or 60 s pass; `busy` while another `session_id`'s
-claim holds, `not_found` for an unknown id — and `stopped.unclaim {id,
-session_id}` → `{}`, releasing that claim.
+the bridge's `stopped.resume` and `stopped.restore`, both refused with
+`agent_refused` to a coding agent's process tree and `unsupported` off
+Linux and macOS: `stopped.claim {id, session_id, shell_only?}` →
+`{agent?, shell?, session?}` — `session`: the live session that carries
+the stopped agent's conversation (or that an earlier claim's session
+started), start nothing; `agent`: the stopped agent, or `shell` (since
+0.32.0): the stopped shell, now claimed for `session_id` until that
+session registers (which drops it from the list) or 60 s pass — the
+shell's `cwd` is where to start it and its `program.command` is present
+only when the program is to run (marked tried already; see "Stopped
+shells"); `busy` while another `session_id`'s claim holds, `not_found`
+for an unknown id — and `stopped.unclaim {id, session_id}` → `{}`,
+releasing that claim. A holder of a kept shell sends `holder.resume {id,
+cwd?, reported?, detected?}` (a notification, since 0.32.0): the shell's
+directory and its program records (`ProgramRecord`: `source
+(reported|detected)`, `pid`, `name?`, `started_at?`, `argv?`, `launch?`,
+`cwd?`, `cwd_reported?`, `reported_at`, `program_differs?`, `wrapped?`,
+`ended_at?`), whole, after each change and after registering.
 
 `config.set` applies its `config` merge patch to `config.json` as stored:
 only the keys present in the patch change, `null` deletes a key, nested
@@ -2645,8 +2840,9 @@ gives a session — an agent or a kept shell — on any app: the daemon keeps
 it and every app connected to the host shows the same one
 (`Session.nickname`) in place of the session's title, the agent's own
 name for the conversation and any name the app makes up. Only the user
-names a session: `session.set_nickname` is refused with `agent_refused`
-to a coding agent's process tree (ADR 0004).
+names a session, or the daemon from its first prompt (below):
+`session.set_nickname` is refused with `agent_refused` to a coding
+agent's process tree (ADR 0004).
 
 `session.set_nickname {id, nickname}` → `{}`, forwarded to the daemon.
 `nickname` is trimmed of white space first; an empty one removes the
@@ -2661,7 +2857,8 @@ The nickname is in `Session` wherever it appears: `watch`'s `sessions`,
 `session.updated`, `sessions.list`, and `session.info`, which the daemon
 tells the session's holder (a holder before 0.29.0 answers without it).
 The daemon keeps the nicknames of live sessions in `state/nicknames.json`
-(`{nicknames: {<session id>: <nickname>}}`, mode 0600, written at each
+(`{nicknames: {<session id>: <nickname>}, auto?: [<session id>],
+named?: [<session id>], muted?: [<session id>]}`, mode 0600, written at each
 change), so a session keeps its nickname across the daemon's restarts,
 a stagent update included: its holder registers again and the session
 comes back with it. When the daemon starts it keeps only the entries
@@ -2672,11 +2869,44 @@ for lost and registers again keeps it.
 A stopped agent keeps its session's nickname (`StoppedAgent.nickname`),
 and the session `stopped.resume` starts for it has the nickname from its
 registration on — the same conversation goes on. A relay target's session
-(`relay.start`) does not take the source's: it is another conversation.
+(`relay.start`) does not take the source's: it is another conversation. A stopped agent and a stopped shell keep their session's muting the same way
+(since 0.32.0; `StoppedAgent.muted`): the session that resumes or
+restores it is muted from its registration on.
 
 A stagent before 0.29.0 answers `session.set_nickname` `unknown_method`
 and sends no `nickname`; no capability announces it (see "Versions and
 compatibility").
+
+**Names from the first prompt** (since 0.32.0, #2168). A session with no
+nickname gets one from its agent's first prompt (the prompt hook's
+`prompt`, omp's `message`): the prompt's first line that is not blank,
+its white space collapsed and control and format characters taken out,
+cut to 39 characters and `…` when longer than 40. `Session.nickname_auto`
+tells it apart from the user's. A session gets one only once: never over
+a nickname (a delegation's child already has its request's title), never
+after the user set or removed one, never for a schedule run, and a
+command (a prompt starting with `/`) names nothing — the prompt after it
+does. Any `session.set_nickname` clears `nickname_auto`. `config.json`'s
+`naming.auto` (default true) turns it off. Whether a session's nickname
+is settled (`named` in `state/nicknames.json`) outlives the daemon's
+restarts and a session taken for lost registering again, like the
+nickname.
+
+#### Muting (`session.set_muted`)
+
+(Since 0.32.0, #2168.) `session.set_muted {id, muted}` → `{}`, forwarded
+to the daemon and refused with `agent_refused` to a coding agent's
+process tree, mutes or unmutes a session (`Session.muted`). A muted
+session raises no notification at all: no `event` of kind
+`notification` (so no app shows one) and no push; muting drops its
+pushes still held back and clears the one on the phone, as when it
+settles. Approvals and questions are still registered and listed. The
+daemon keeps the mutings of live sessions in `state/nicknames.json`
+(`muted`) like the nicknames: across its restarts while the session
+lives and a session taken for lost registering again, dropped when it
+ends. An empty `id` is `bad_request`, a session
+the daemon does not list `not_found`; muting a muted session changes
+nothing. A stagent before 0.32.0 answers `unknown_method`.
 
 #### Delegation requests (`delegation.*`)
 
@@ -2976,6 +3206,39 @@ twice. A session's entry goes when it ends (a booking still waiting:
 
 A stagent before 0.31.0 sends no `limit_stop` and answers both methods
 `unknown_method`; no capability announces them (see "Versions and
+compatibility").
+
+#### Closing with undo (`session.end_later`, `session.end_cancel`)
+
+(Since 0.32.0, #2167, every OS.) An app that closes a kept shell's tab or
+pane and ends the shell can leave the user a while to take that back
+(閉じたものを戻す): instead of `session.signal hangup` it books the end
+with `session.end_later {id, after_ms}` → `{ends_at}`. The session runs
+on, untouched, until then; `Session.ends_at` carries the time to every
+app (`watch`, `session.updated`, `sessions.list`), which list the session
+as closed rather than open. `session.end_cancel {id}` → `{}` takes the
+close back: the booking goes (`session.updated` without `ends_at`) and the
+app attaches to the session again, finding its screen where it was. A
+second `session.end_later` replaces the booking.
+
+At `ends_at` the daemon hangs the session up as the app would have: it
+sends `session.signal hangup` to the session's holder and, when the holder
+does not take it within 5 seconds (or nothing answers on its socket), ends
+the session as `session.end` does. The session then ends with
+`session_ended {hung_up: true}`; `ends_at` goes with the end. Both
+methods answer `not_found` for a session not live (ended, or unknown);
+`after_ms` must be 1 to 3600000 (an hour), else `bad_request`. Only the
+user books: both are refused with `agent_refused` to a coding agent's
+process tree (ADR 0004).
+
+Bookings are kept in the daemon's memory only. A daemon that restarts
+(an update, say) before `ends_at` forgets the booking, and the session
+stays, listed without `ends_at`: closing never ends more than the user
+asked for.
+
+A stagent before 0.32.0 sends no `ends_at` and answers both methods
+`unknown_method`; the app then hangs the shell up at once, and the close
+cannot be taken back. No capability announces them (see "Versions and
 compatibility").
 
 #### Tasks
@@ -4053,7 +4316,9 @@ pushed (ntfy, webhook, chat) only when all of these hold:
   `waiting_input`, `turn_complete` and abnormal `exited` (level `warn`:
   an exit code other than 0, or a lost session — not a session a client
   hung up) are pushed; a normal `exited` and `terminal` are not (before
-  0.4.0 everything was).
+  0.4.0 everything was). A `turn_complete` at level `warn` (a program's
+  error) is `failed`'s (since 0.32.0), on unless set as `turn_complete`
+  is. A muted session (see "Muting") raises no notification at all.
 - Not `notify.skip_when_claude_app_notifies` with a session whose latest
   hook ran with `CLAUDE_CODE_BRIDGE_SESSION_ID` (claude connected to
   Remote Control: the Claude app notifies too). Claude's own settings are
@@ -4274,7 +4539,7 @@ not the URL), `stagent doctor`, the logs or `state/chat-messages.json`.
 | `closed` | `{id, exit_code}` |
 | `transcript` | `{session_id?, path, messages[]}` |
 | `unwrapped.updated` | `{unwrapped[]}` (the whole current list of `UnwrappedLaunch`; replaces the previous one) |
-| `stopped.updated` | `{stopped[]}` (the whole current list of `StoppedAgent`; replaces the previous one; since 0.21.0) |
+| `stopped.updated` | `{stopped[], shells[]}` (the whole current lists of `StoppedAgent` and, since 0.32.0, `StoppedShell`; they replace the previous ones; since 0.21.0) |
 | `delegation.changed` | `{delegation}` — a `Delegation` added or changed (replaces the previous one; since 0.31.0, see "Delegation requests") |
 | `task.updated` | `Task` (full object, added or changed; replaces the previous one) |
 | `task.removed` | `{id, kept_branch?}` — `kept_branch`: the branch `task.remove` kept (see "Removing a task") |
@@ -4283,17 +4548,41 @@ not the URL), `stagent doctor`, the logs or `state/chat-messages.json`.
 | `host_screen.frame` | `{seq, data, width, height}` (see "Host screen") |
 | `host_screen.state` | `{state: "live"\|"gone", title?, url?}` (see "Host screen") |
 | `relay.progress` | `{relay_id, stage, done?, total?}` — a stage of `relay.prepare` or `relay.start` began or moved on, on the connection that sent it (since 0.26.0; see "Relay") |
+| `open_url` | `{url, session_id?}` — open `url` in the browser of the app's machine (`browser.open`, `stagent open`; since 0.32.0). A URL whose host is the host's loopback (`localhost`, `127.0.0.1`, `[::1]`, `0.0.0.0`) means a port there: the app forwards it first (SSH `direct-tcpip` to that host and port, from the same port on its own loopback when free) and opens the URL with the host and port rewritten to the forward's |
 
 ## Objects
 
 `Session`: `id, harness (claude|codex|omp|pi|copilot|qwen|opencode|grok|antigravity|other), command_harness
 (claude|codex|omp|pi|copilot|qwen|opencode|grok|antigravity|other), command[], cwd, pid,
 holder_pid, mode (passthrough|detached), attached, state (working|idle|
-waiting_input|needs_approval|exited), state_source (hook|terminal|activity|
-process), state_since?, title?, nickname?, conversation_id?, transcript_path?, last_message?,
-question?, children_working?, cols, rows, started_at, last_activity_at, last_local_input_at?,
+waiting_input|needs_approval|exited), state_source (program|hook|terminal|activity|
+process), state_since?, title?, nickname?, nickname_auto?, muted?, conversation_id?, transcript_path?, last_message?,
+last_tool?, question?, children_working?, program?, cols, rows, started_at, last_activity_at, last_local_input_at?,
 last_input_at?, focused?, presence_file?, exit_code?, task_id?, schedule_id?,
-run_id?, relay?, limit_stop?, resume?, delegated_by?`.
+run_id?, relay?, limit_stop?, resume?, delegated_by?, ends_at?, ports?`.
+
+`last_tool` (since 0.32.0) is the newest tool call in the agent's
+transcript since its latest prompt, as one line: the tool and its summary
+(`Edit /repo/src/Pricing.svelte`), as `stagent follow`'s chat view shows
+the call's row. The daemon reads it only while an app watches, for a
+session that is `working`, `needs_approval` or `waiting_input` and whose
+transcript grew, at once and every 2 s (the newest 16 rows); a read that
+finds no call keeps the one before. A new prompt drops it. An app shows
+it as what the agent is doing when the program reports nothing itself
+(`program`'s `msg`). Omitted when none, and by older daemons.
+
+`ports` (since 0.32.0) are the TCP ports the session's program and its
+descendants listen on, `[Port]` sorted by `port`: `{port, host}`, `host`
+being the address an SSH `direct-tcpip` channel reaches it at —
+`127.0.0.1` when it listens on the IPv4 loopback or every IPv4 address,
+else `::1` when on the IPv6 loopback or every IPv6 address, else the one
+address it listens on. The daemon looks them up only while an app
+watches, at once and every 3 s (Linux: `/proc/net/tcp{,6}` and the
+processes' open sockets; macOS: `lsof`; Windows: `GetExtendedTcpTable`),
+and sends `session.updated` when they change; an ended session has none,
+and with no app watching the last ones are dropped. Omitted when none, and
+by older daemons. The app offers to open each one: it forwards the port
+(as for `open_url`) and opens `http://localhost:<local port>/`.
 
 `state_since` (unix ms, host clock, since 0.27.0) is when the session entered
 its `state`, for an app to show how long an agent has worked, waited for
@@ -4309,8 +4598,15 @@ its holder registers (a new one, or a running one after the daemon
 restarted) starts at that time. Omitted by older daemons.
 
 `nickname` (since 0.29.0) is the name the user gave the session (呼び名,
-see "Nicknames"); omitted when none. An app shows it in place of
-`title` and any other name for the session.
+see "Nicknames"), or the one its first prompt gave (`nickname_auto`,
+since 0.32.0); omitted when none. An app shows it in place of `title`
+and any other name for the session.
+
+`muted` (since 0.32.0) is set while the user muted the session (see
+"Muting"); omitted otherwise.
+
+`ends_at` (since 0.32.0) is when the session's booked end comes (unix
+ms, host clock; see "Closing with undo"); omitted when none.
 
 `limit_stop` and `resume` (since 0.31.0) are the limit stop the agent's
 last turn ended on (`LimitStop`) and its booked resume at reset, or how
@@ -4343,7 +4639,29 @@ children"), not done. It is above 0 only with `state` `working`. When it
 drops to 0 the turn ends there (`idle`, `turn_complete`), unless the agent
 takes a turn of its own for its children, which ends as any turn does; see
 "Children". Omitted by older daemons, whose agents look idle as soon as
-their turn ends.
+their turn ends. With `state_source` `program` (since 0.32.0, #2162) it
+is how many of `program.children` are `working`.
+
+`program` (since 0.32.0, #2162) is the status records the session's
+programs reported themselves, `ProgramStatus`; omitted when none (see
+"Program status"). A session with it is listed among the host's agents
+(このホストの agent) even when its `harness` is `other`.
+
+`ProgramStatus` is `{root?, children?[]}`: `root` the record a report
+without an id addresses, `children` the records with one, at most 32 —
+`blocked` first, then `error`, `done`, `working` and `idle`, each by
+`id`. `StatusRecord` is `{id?, state, kind?, app?, title?, msg?,
+progress?, since}`: `id` the record's path (`build/test` is a child of
+`build`; omitted for the root), `state`
+`idle|working|done|blocked|error`, `kind` `permission|question|auth`
+with `blocked` (omitted: not said), `app` the program's identifier
+(`terraform`), taken from the nearest ancestor when the record has none,
+`title` its short label, `msg` the one line of what it is doing, waiting
+for or finished, `progress` 0–100 with `working` and `blocked` (omitted:
+indeterminate), and `since` when the record entered its `state` (unix
+ms, host clock; a report of the same state keeps it). `title` and `msg`
+are plain text, one line, without control or invisible formatting
+characters; an app shows them as text, never as markup.
 
 `QuestionItem` (since 0.20.0) is one question of an agent's question tool
 call, the same in `Session.question` and `Message.ask`: `{id?, header?,
@@ -4399,6 +4717,11 @@ reports a terminal sends on its own (query replies, focus and mouse
 reports, in the app's `session.input` too) do not count. It is omitted
 until any input was. It is not pushed on its own: it rides along with the
 session's next change, as `last_activity_at` does.
+
+The program's own report (`state_source` `program`, see "Program
+status") outranks every other source but the process exit: while the
+session has records that make a state, hooks, notifications and output
+activity do not change it.
 
 A hook-derived state (`state_source` `hook`) outranks the terminal/activity
 state until another hook replaces it, or until the program's output says
@@ -4608,9 +4931,22 @@ ends with the connection (start it in a kept shell); `no_terminal`
 (Windows) — no marker and no shell above the agent: a program started it
 without a terminal (cannot be shown).
 
+`StoppedShell` (since 0.32.0): `id` (the old session's), `shell` (its
+login shell), `cwd` (its last directory), `nickname?`, `task_id?`,
+`started_at` (the old session's), `found_at`, `reason (reboot|lost)` as
+for `StoppedAgent`, and `program?` — what the resume rules in force make
+of the program it recorded (`StoppedProgram`; absent when none): `program`
+(its name), `source (reported|detected)`, `cwd?`, `reported_at`,
+`trusted`; trusted: `rule` and `command` (what a restore runs) and
+`reported_command?` (as the program reported it, when that differs);
+untrusted: `untrusted_reason` (see "Stopped shells"); `tried?` — a
+restore already ran it, so it does not run again. A client shows a
+command only after escaping it: its arguments may hold any printable
+character, a right-to-left override for one.
+
 `StoppedAgent` (since 0.21.0): `id` (the old session's), `harness
 (claude|codex|omp|pi|copilot|qwen|opencode|grok|antigravity)`, `conversation_id`, `cwd`, `title?`, `nickname?` (since 0.29.0: its session's, see "Nicknames"),
-`task_id?`, `started_at` (the old session's), `found_at` (when the daemon
+`muted?` (since 0.32.0: its session's, see "Muting"), `task_id?`, `started_at` (the old session's), `found_at` (when the daemon
 found it stopped; unix ms, host clock), `reason (reboot|lost)`: `reboot` —
 the host restarted under it; `lost` — its holder went away otherwise (see
 "Stopped agents").
@@ -4678,16 +5014,25 @@ end of a relay (see "Relay"); `at` is when it was recorded (unix ms).
 
 `Config`: see `wire.Config` — `notify {ntfy {enabled, server, topic,
 token?}, webhook {enabled, url, headers?}, chat {enabled, url},
-debounce_ms, digest_window_ms,
+debounce_ms, digest_window_ms, command_after_s,
 host_label, click_base, click_page, reasons {needs_approval, waiting_input,
-turn_complete, exited, terminal, schedule, usage_limit, delegation}, lang, skip_when_claude_app_notifies},
+turn_complete, failed, exited, terminal, schedule, usage_limit, delegation}, lang, skip_when_claude_app_notifies},
 retention {events_days, events_max, scrollback_days,
 scrollback_total_mib, scrollback_session_mib}, idle_after_ms,
-disable_handoff, repos? {<source checkout>: {worktree_include?[]}},
+disable_handoff, disable_shell_browser, repos? {<source checkout>: {worktree_include?[]}},
 worktree_folder?, worktree_watch?[], worktree_repos?[], usage
-{private_api {claude, codex}}`. `usage.private_api` (both default false,
+{private_api {claude, codex}}, resume {auto?, defaults?, trust?
+{<name>: rule | false}}, naming {auto}`. `usage.private_api` (both default false,
 since 0.19.0, #1563) turns on the private API of each harness for its
-limit windows (see "Private API"). `repos` (absent
+limit windows (see "Private API"). `resume` (since 0.32.0): `auto`
+(default false) restores the kept shells by itself after a reboot,
+`defaults` (default true) keeps the built-in resume rules, `trust` adds,
+changes or removes rules (see "Stopped shells"). `naming.auto` (default
+true, since 0.32.0) names a session from its first prompt (see
+"Nicknames"). `reasons.failed` (since 0.32.0; default: as
+`turn_complete`) selects the `turn_complete` notifications at level
+`warn`, a program that reported an error, which `turn_complete` then no
+longer does. `repos` (absent
 when empty) holds the app's patterns of files to copy per source checkout
 (see `config.set` and "Files to copy"). `worktree_folder` (absent when
 unset) is the worktree folder, an absolute path (see `config.set`).
@@ -4697,7 +5042,9 @@ folders and the source checkouts found (see "Worktrees").
 `stagent run --handoff=auto` — what the shell wrappers run — end the
 program with its terminal unless `STAGENT_HANDOFF` decides otherwise;
 holders read it at every start, so it applies from the next start on, also
-in shells that are already open. `notify.host_label` (no default: empty
+in shells that are already open. `disable_shell_browser` (default false,
+since 0.32.0) leaves `BROWSER` of new kept shells unset instead of
+pointing it at `stagent open` (see `session.spawn`). `notify.host_label` (no default: empty
 means the host name) names this host in the title of every push (see
 `notify.test`); the app sets it to the connection's name. `notify.click_base`
 (no default: empty means no link) is the link an ntfy push opens when
@@ -4715,10 +5062,108 @@ see "Limit windows"; an older stagent ignores the key), `delegation`
 requests"; an older stagent ignores the key and pushes it); `exited` is `off`, `error`
 (default: abnormal exits only) or `all`. `notify.lang` is `en` (default),
 `ja`, `ko` or `zh`; the app sets it to its own language.
-`notify.skip_when_claude_app_notifies` defaults to false. `notify.chat` is
+`notify.skip_when_claude_app_notifies` defaults to false.
+`notify.command_after_s` (since 0.32.0; 0 or absent means 60, a negative
+value never) is how many seconds a shell command runs before its end
+notifies (see "Shell commands" under "Program status"); an older stagent
+ignores the key. `notify.chat` is
 the chat destination (see "Chat destinations"). Missing keys take their
 defaults; another `exited` or `lang`, or a chat `url` of no known format,
 is `bad_request`.
+
+## Program status
+
+Since 0.32.0 (#2162) a program tells its session what it is doing with
+the Program Status Protocol, OSC 7501
+(<https://www.superlogical.com/rex/docs/build/program-status>, revision
+0.4):
+
+```
+ESC ] 7501 ; state=blocked:kind=permission:app=terraform:msg=<base64> ST
+```
+
+The holder is the terminal: it reads the reports in the program's output,
+keeps the session's records (up to 256, one per `id`; past that the
+record updated least recently goes) and sends them to the daemon with
+the session (`Session.program`). A report replaces its record
+completely; `state=clear` removes the record and those beneath it (with
+no `id`, every record). A report is discarded whole when the sequence is
+over 4096 bytes, `msg` over 2732 bytes encoded or 2048 decoded, `title`
+over 256 encoded or 192 decoded, a key over 16 bytes, its base64 does not
+decode to UTF-8, its text holds a control character (`U+0000`–`U+001F`,
+`U+007F`–`U+009F`), its `id` breaks the grammar (segments of
+`[A-Za-z0-9_.+-]{1,32}` joined by `/`, at most 8 deep and 128 bytes) or
+it has no or an unknown `state`. A malformed pair is skipped and unknown
+keys are ignored. Invisible formatting characters (Unicode `Cf`: text
+direction overrides, zero widths) are taken out of `title` and `msg`.
+
+The records make the session's state (`state_source` `program`):
+
+| Records | `state` |
+|---|---|
+| any `blocked` with `kind` `permission` or `auth` | `needs_approval` |
+| any other `blocked` (`question`, or no `kind`) | `waiting_input` |
+| else the root or a child `working` | `working` |
+| else (`idle`, `done`, `error`) | `idle` |
+
+`blocked` with `kind` `auth` (a login, a token, a credential) is
+`needs_approval` too: like an approval it needs the user at the session
+before the program goes on, and an app that knows no new state still
+shows it as waiting for the user; `kind` tells them apart.
+
+Lifetimes: when a shell prompt begins (OSC 133 `A`) or the program
+attached to the session exits, the `working`, `blocked` and `idle`
+records go (`idle` since 0.32.0).
+`done` and `error` stay until the user types into the session (a
+keystroke at a terminal on the host or the app's `session.input`; replies
+the terminal sends on its own do not count). A full reset (`ESC c`)
+removes every record. With no record left, the other sources decide the
+state again. A chunk of output that holds nothing but reports is not
+output activity.
+
+Notifications: a session whose records make `needs_approval` or
+`waiting_input` raises the notification of that state from any state
+before it (a `waiting_input` too, unlike one from output). A record
+that becomes `done` or `error` raises a `turn_complete` notification
+(level `info`; `warn` with the body "Stopped with an error" for
+`error`), at most one per `notify.debounce_ms`. The in-app notification
+adds the record's `msg` to its body ("Needs approval: Apply 3 to add?");
+the push carries the fixed phrase only, as the program's text stays in
+the app. A session that runs no harness is named by its records in
+notifications: the root's `app`, else its `title`.
+
+OSC 9;4 progress (ConEmu: `9;4;<st>;<pr>`) fills the root record until
+the session's first OSC 7501 report (and again after a full reset): `1`
+and `4` `working` with `progress`, `2` (error) and `3` `working`, `0` removes
+it. Such a record shows progress only: it makes no state and raises no
+notification, as agents (Claude Code) send OSC 9;4 while they work.
+
+Feature detection: the holder answers `OSC 7501 ; ? ST` with `ESC ]
+7501 ; ? : states=idle,working,done,blocked,error :
+kinds=permission,question,auth ESC \` (without the spaces) on the
+program's input, in every mode. A passthrough session's own terminal
+that supports the protocol answers as well. On Windows the holder writes
+its answers (this one and the emulator's) to the pseudo console as
+win32-input-mode key presses, which ConPTY hands the program as typed
+characters: Windows' console host drops OSC strings written to it.
+
+`stagent status` (see "Command-line tools") writes a report from a shell.
+
+### Shell commands
+
+A shell that marks its prompts (OSC 133; the shell wrappers make bash,
+zsh and fish do) tells the holder where each command starts (`C`) and
+ends (`D ; <exit code>`). A command that ran `notify.command_after_s`
+seconds or longer (default 60) raises the notification of a program's
+`done` or `error` record, through the same path: a `turn_complete` at
+level `info` ("Turn complete"), or at `warn` ("Stopped with an error")
+when its exit code is not 0, the in-app body adding `exit <code>`; at
+most one per `notify.debounce_ms` together with the records'. A `D`
+without a number is a command whose result is unknown: it notifies as
+done. A prompt (`A`) before the `D`, a full reset or the program's exit
+drop the command unreported. The holder reports every command that ended
+to the daemon (`holder.command_done {id, exit_code?, duration_ms}`), which
+applies the threshold; a daemon from before 0.32.0 ignores it.
 
 ## `stagent follow` (terminal chat view, follow protocol 1)
 
@@ -5737,6 +6182,15 @@ the app`.
 
 These run in a terminal on the server; the app does not use them.
 
+`stagent open URL` (since 0.32.0) opens an http or https URL in the
+browser of the machine the app runs on: it calls `browser.open` on the
+daemon with the URL and the session it runs in (`STAGENT_SESSION_ID`),
+and the app opens it, forwarding a localhost URL's port first (see
+`open_url`). It starts no daemon. When no app takes it (no daemon, no app
+watching, or it is refused) it exits 1 and prints the URL on stderr for
+the user to open by hand; a usage error exits 2. Kept shells have it as
+their `BROWSER` (see `session.spawn`).
+
 `stagent run [--detached | --handoff[=auto]] [--id ID] [--cols N --rows N]
 [--cwd DIR] -- <cmd> [args...]` runs `<cmd>` as a session. Without
 `--detached` it is mirrored on the terminal it was started in
@@ -5916,6 +6370,28 @@ shell's file system location), so a terminal sshd starts in PowerShell
 moves the repository the GitHub screen sees with `Set-Location`; a prompt
 a later part of the profile defines replaces it.
 
+The bash/zsh block and the fish file also mark the prompts with OSC 133
+(since 0.32.0): `A` where a prompt starts, `B` where the command line
+starts, `C` where the command's output starts and `D ; <exit code>` where
+it ended — what the app moves between prompts and copies one command's
+output with, and what notifies a long command (see "Shell commands" under
+"Program status"). The shell decides at its first prompt, once every
+startup file ran, and leaves itself as it is when `TERM` is `dumb`, iTerm2's
+shell integration is loaded (`ITERM_SHELL_INTEGRATION_INSTALLED`), or its
+prompt strings, prompt hooks or (bash, zsh) any function already hold
+`133;` — kitty's, Ghostty's and WezTerm's integrations and themes that mark
+prompts. fish 4 marks its prompts itself and is left alone. bash and zsh
+get `D` (with `$?` / `%?`) and `A` at the start of `PS1` and `B` at its
+end, put back at every prompt by a hook that runs after the other prompt
+hooks (themes that rebuild `PS1`), and `C` in `PS0` (bash 4.4 and later;
+older bash marks no command, so it raises no command notification) or a
+`preexec` hook (zsh); fish 3 gets `A`, `C` and `D` from its
+`fish_prompt`, `fish_preexec` and `fish_postexec` events and `B` after
+the prompt its `fish_prompt` function writes, which the wrapper wraps as
+it is at the first prompt. A `D` with no
+`C` since the last prompt (the first prompt, an empty line) ends no
+command.
+
 `stagent ls [--json]` lists the daemon's sessions (`sessions.list`), most
 recent `last_activity_at` first: a table of ID, MODE, STATE, LAST ACTIVITY
 (relative), PC INPUT (`last_local_input_at`, relative; `-` when unset),
@@ -5955,6 +6431,24 @@ N)]`); 1 when the holder is unreachable or the connection is lost
 (`[connection to session lost]`); 128+signal on SIGTERM / SIGHUP / SIGINT;
 2 for usage errors, no terminal or no session to choose. Not available on
 Windows.
+
+`stagent status [--id ID] [--kind permission|question|auth] [--progress
+N] [--app NAME] [--title TEXT] <state> [message]` (since 0.32.0, #2162)
+writes one program status report (OSC 7501, see "Program status") to
+standard output and exits 0: `state` `idle|working|done|blocked|error|clear`,
+`message` its `msg`, `--title` its `title` (both base64-encoded for the
+report). It refuses with exit 2 and writes nothing what a terminal would
+discard or drop: an unknown state, `--kind` without `blocked`,
+`--progress` without `working` or `blocked` or outside 0–100, an `--id`
+or `--app` outside the grammar, text over its limit, not UTF-8 or with a
+control character (a newline: one line only). Run in a stagent session,
+the holder takes the report; in any other terminal it is an unknown OSC,
+ignored.
+
+```sh
+stagent status working "写真を同期しています"
+rsync -a ~/Photos backup:/photos && stagent status done "同期しました" || stagent status error "rsync が失敗しました"
+```
 
 `stagent statusline claude` (since 0.19.0, #1559) is the statusLine
 command `integrate --statusline` gives Claude Code; Claude Code runs it

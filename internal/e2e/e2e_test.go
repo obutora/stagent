@@ -26,6 +26,7 @@ import (
 	"github.com/obutora/stagent/internal/ipc"
 	"github.com/obutora/stagent/internal/paths"
 	"github.com/obutora/stagent/internal/pathstest"
+	"github.com/obutora/stagent/internal/proc"
 	"github.com/obutora/stagent/internal/rpc"
 	"github.com/obutora/stagent/internal/version"
 	"github.com/obutora/stagent/internal/wire"
@@ -599,7 +600,10 @@ func waitScrollback(t *testing.T, a *app, id, want string) {
 	}
 }
 
-// shutdownDaemon asks a running daemon to exit; nil if none is running.
+// shutdownDaemon asks a running daemon to exit and waits until its process
+// is gone: it answers before it stops, and writes its state (agents.json,
+// the event log) while stopping, which must not race a test's clean-up of
+// the home. nil if none is running.
 func shutdownDaemon(l *paths.Layout) error {
 	conn, err := ipc.Dial(l.DaemonAddr, time.Second)
 	if err != nil {
@@ -609,9 +613,20 @@ func shutdownDaemon(l *paths.Layout) error {
 	defer c.Close()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	err = c.Call(ctx, wire.MethodDaemonShutdown, nil, nil)
-	if errors.Is(err, rpc.ErrClosed) {
-		return nil // it closed the connection while exiting
+	var st wire.DaemonStatus
+	if err := c.Call(ctx, wire.MethodDaemonStatus, nil, &st); err != nil {
+		return err
 	}
-	return err
+	err = c.Call(ctx, wire.MethodDaemonShutdown, nil, nil)
+	if err != nil && !errors.Is(err, rpc.ErrClosed) { // ErrClosed: it closed the connection while exiting
+		return err
+	}
+	deadline := time.Now().Add(waitLong)
+	for proc.Alive(st.PID) {
+		if time.Now().After(deadline) {
+			return fmt.Errorf("daemon (pid %d) still running", st.PID)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	return nil
 }
