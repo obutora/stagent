@@ -125,6 +125,12 @@ type Holder struct {
 	// rules are the screen rules the watches and the menu check read the
 	// screen with, read at start.
 	rules *screenRules
+	// foregroundKick asks watchForeground for a look at the foreground
+	// program.
+	foregroundKick chan struct{}
+	// foregroundMemo is the process the last look settled on
+	// (watchForeground goroutine only).
+	foregroundMemo fgMemo
 	// resume is the kept shell's resume watch (nil for other sessions).
 	resume *resumeWatch
 
@@ -182,7 +188,7 @@ func Run(ctx context.Context, o Options) (int, error) {
 	} else if !validID(id) {
 		return ExitUsage, fmt.Errorf("invalid session id %q (want 16 lowercase hex characters)", id)
 	}
-	h := &Holder{o: o, layout: l, id: id, atts: map[*attachment]struct{}{}, focus: map[any]struct{}{}}
+	h := &Holder{o: o, layout: l, id: id, atts: map[*attachment]struct{}{}, focus: map[any]struct{}{}, foregroundKick: make(chan struct{}, 1)}
 	if h.guard = o.Guard; h.guard == nil {
 		h.guard = harness.NewGuard(l)
 	}
@@ -374,6 +380,8 @@ func (h *Holder) run(ctx context.Context, ln net.Listener) (int, error) {
 		go paths.KeepFresh(srvCtx, keep...)
 	}
 	go h.link.run()
+	go h.watchForeground(srvCtx)
+	h.kickForeground()
 	if h.resume != nil {
 		go h.resume.run(srvCtx)
 	}
@@ -543,6 +551,7 @@ func (h *Holder) output(b []byte) {
 	h.mu.Unlock()
 	h.prompt.output()
 	h.question.output()
+	h.kickForeground()
 
 	// Activity timestamps reach the daemon at most once per second.
 	if titleChanged || now-h.lastActivityWake >= 1000 {
@@ -574,6 +583,7 @@ func (h *Holder) localInput(src any, b []byte) {
 	if !typing && !reported {
 		return
 	}
+	h.kickForeground()
 	if typing {
 		h.det.Seen()
 	}
@@ -608,6 +618,7 @@ func (h *Holder) clientInput(req []inputChunk) {
 			h.mu.Lock()
 			h.sess.LastInputAt = now
 			h.mu.Unlock()
+			h.kickForeground()
 			return
 		}
 	}

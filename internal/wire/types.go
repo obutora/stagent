@@ -71,8 +71,17 @@ type Session struct {
 	StateSource    string   `json:"state_source"`
 	// StateSince is when the session entered its state (unix ms, host
 	// clock), set by the daemon; omitted by daemons before it.
-	StateSince     int64  `json:"state_since,omitempty"`
-	Title          string `json:"title,omitempty"` // OSC 0/2 window title
+	StateSince int64  `json:"state_since,omitempty"`
+	Title      string `json:"title,omitempty"` // OSC 0/2 window title
+	// Foreground is the program in the session's foreground — what the
+	// user is interacting with in its terminal: the shell at its prompt, or
+	// the program the shell runs (nvim, vite, claude) — and ForegroundCwd
+	// that program's working directory, absolute (both omitted: unknown,
+	// and always on Windows). The holder follows them while the session
+	// runs; Cwd stays the directory the session started in. Not Program,
+	// which is what programs report about themselves (OSC 7501).
+	Foreground     string `json:"foreground,omitempty"`
+	ForegroundCwd  string `json:"foreground_cwd,omitempty"`
 	ConversationID string `json:"conversation_id,omitempty"`
 	TranscriptPath string `json:"transcript_path,omitempty"`
 	LastMessage    string `json:"last_message,omitempty"` // short, single line

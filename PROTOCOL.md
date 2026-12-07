@@ -4556,7 +4556,7 @@ not the URL), `stagent doctor`, the logs or `state/chat-messages.json`.
 (claude|codex|omp|pi|copilot|qwen|opencode|grok|antigravity|other), command[], cwd, pid,
 holder_pid, mode (passthrough|detached), attached, state (working|idle|
 waiting_input|needs_approval|exited), state_source (program|hook|terminal|activity|
-process), state_since?, title?, nickname?, nickname_auto?, muted?, conversation_id?, transcript_path?, last_message?,
+process), state_since?, title?, foreground?, foreground_cwd?, nickname?, nickname_auto?, muted?, conversation_id?, transcript_path?, last_message?,
 last_tool?, question?, children_working?, program?, cols, rows, started_at, last_activity_at, last_local_input_at?,
 last_input_at?, focused?, presence_file?, exit_code?, task_id?, schedule_id?,
 run_id?, relay?, limit_stop?, resume?, delegated_by?, ends_at?, ports?`.
@@ -4620,6 +4620,24 @@ and any other name for the session.
 
 `ends_at` (since 0.32.0) is when the session's booked end comes (unix
 ms, host clock; see "Closing with undo"); omitted when none.
+
+`foreground` and `foreground_cwd` (since 0.33.0, #2171, Linux and
+macOS) are the program in the foreground of the session's terminal —
+what the user interacts with: the shell at its prompt (`zsh`), the
+program it runs (`nvim`, `claude`) — and that program's working
+directory, absolute (the shell's when the program's cannot be read).
+The holder looks when output or input comes, at most once per second,
+so they follow the session while `cwd` stays the directory it started
+in. `foreground` is the command's file name (argv[0], without directory
+or a login shell's `-`); for an interpreter (`node`, `python`, `bun`,
+`deno`, `ruby`, `perl`, `php`, a shell) the script it runs (`node
+…/.bin/vite` → `vite`, `python -m http.server` → `http.server`); a
+launcher (`npm run`, `npx`, `pnpm`, `yarn`, `bun run`, `sh -c`, `env`,
+`uv` …) stands for the program it started. Omitted while unknown, on
+Windows, and by older daemons. An app may name the session from them
+(`vite ~/dir`) when it has no nickname. Not to be confused with
+`program`, the records the programs report themselves (OSC 7501, see
+"Program status").
 
 `limit_stop` and `resume` (since 0.31.0) are the limit stop the agent's
 last turn ended on (`LimitStop`) and its booked resume at reset, or how

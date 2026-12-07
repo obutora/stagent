@@ -3,6 +3,20 @@
 Each release's section is its GitHub release notes (`scripts/release.sh`
 publishes it with the binaries).
 
+## 0.33.0
+
+### Added
+
+- The foreground program (#2171, Linux and macOS): `Session.foreground`
+  is the program in the foreground of the session's terminal — the shell
+  at its prompt, or `nvim`, `vite`, `claude` it runs (the script for an
+  interpreter, the started program for a launcher such as `npm run`) —
+  and `Session.foreground_cwd` that program's working directory. The
+  holder follows them (at most once per second, on output or input) and
+  the watchers get `session.updated` when they change, so the apps can
+  name a tab `vite ~/dir`. `cwd` stays the directory the session started
+  in.
+
 ## 0.32.1
 
 ### Fixed

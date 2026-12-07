@@ -379,6 +379,14 @@ func sessionPatch(old, cur *wire.Session) (wire.SessionPatch, bool) {
 		p.Focused = &cur.Focused
 		changed = true
 	}
+	if old.Foreground != cur.Foreground {
+		p.Foreground = &cur.Foreground
+		changed = true
+	}
+	if old.ForegroundCwd != cur.ForegroundCwd {
+		p.ForegroundCwd = &cur.ForegroundCwd
+		changed = true
+	}
 	// Each change of the records is a new value (Holder.onProgram).
 	if old.Program != cur.Program {
 		p.Program = cur.Program

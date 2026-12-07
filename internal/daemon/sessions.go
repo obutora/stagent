@@ -338,6 +338,12 @@ func (d *Daemon) holderUpdate(cs *connState, p wire.SessionPatch) {
 	if p.Focused != nil && *p.Focused != s.s.Focused {
 		s.s.Focused, changed = *p.Focused, true
 	}
+	if p.Foreground != nil && *p.Foreground != s.s.Foreground {
+		s.s.Foreground, changed = *p.Foreground, true
+	}
+	if p.ForegroundCwd != nil && *p.ForegroundCwd != s.s.ForegroundCwd {
+		s.s.ForegroundCwd, changed = *p.ForegroundCwd, true
+	}
 	if p.Program != nil {
 		d.programStatusLocked(s, p.Program)
 		changed = true

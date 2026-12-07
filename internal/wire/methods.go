@@ -645,6 +645,10 @@ type SessionPatch struct {
 	Mode        *string `json:"mode,omitempty"` // passthrough → detached on handoff
 	Attached    *bool   `json:"attached,omitempty"`
 	Focused     *bool   `json:"focused,omitempty"`
+	// Foreground and ForegroundCwd go out at once; the holder looks at
+	// most once per second.
+	Foreground    *string `json:"foreground,omitempty"`
+	ForegroundCwd *string `json:"foreground_cwd,omitempty"`
 	// Program replaces Session.Program; an empty one (no root, no
 	// children) removes it.
 	Program *ProgramStatus `json:"program,omitempty"`
