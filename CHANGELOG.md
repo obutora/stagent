@@ -3,6 +3,19 @@
 Each release's section is its GitHub release notes (`scripts/release.sh`
 publishes it with the binaries).
 
+## 0.32.1
+
+### Fixed
+
+- Listening ports (#2165): `Session.ports` lists only the ports that serve
+  a page at `/` — they answer `GET /` over HTTP within 1 s with a status
+  other than 400, 404, 405 and 426 (a dev server's error page or login
+  still counts). The agents and their MCP and IDE helpers listen on
+  localhost ports too, and the app offered to open them only to show
+  "404 Not Found". A port is checked when it appears and again when it
+  comes back after going away; one that served no page is checked again
+  after 30 s (a server still starting).
+
 ## 0.32.0
 
 ### Added

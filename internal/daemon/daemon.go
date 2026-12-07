@@ -64,9 +64,14 @@ type Options struct {
 	ProbeInterval time.Duration
 	// PortProbe returns the ports each pid's process tree listens on
 	// (default: ports.Of; see ports.go), and PortInterval how often it is
-	// asked while an app watches.
+	// asked while an app watches. PageCheck tells whether a port serves a
+	// page (default: ports.ServesPage), which a session lists only then;
+	// PageRecheck is when a port that served none is checked again
+	// (default 30 s).
 	PortProbe    func(roots []int) ([][]wire.Port, error)
 	PortInterval time.Duration
+	PageCheck    func(wire.Port) bool
+	PageRecheck  time.Duration
 	// ToolInterval is how often the agents' transcripts are read for
 	// Session.last_tool while an app watches (lasttool.go).
 	ToolInterval time.Duration
@@ -316,6 +321,12 @@ func New(opts Options) (*Daemon, error) {
 	}
 	if opts.PortInterval <= 0 {
 		opts.PortInterval = defaultPortInterval
+	}
+	if opts.PageCheck == nil {
+		opts.PageCheck = ports.ServesPage
+	}
+	if opts.PageRecheck <= 0 {
+		opts.PageRecheck = defaultPageRecheck
 	}
 	if opts.ToolInterval <= 0 {
 		opts.ToolInterval = defaultToolInterval

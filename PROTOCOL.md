@@ -4572,17 +4572,30 @@ it as what the agent is doing when the program reports nothing itself
 (`program`'s `msg`). Omitted when none, and by older daemons.
 
 `ports` (since 0.32.0) are the TCP ports the session's program and its
-descendants listen on, `[Port]` sorted by `port`: `{port, host}`, `host`
-being the address an SSH `direct-tcpip` channel reaches it at —
-`127.0.0.1` when it listens on the IPv4 loopback or every IPv4 address,
-else `::1` when on the IPv6 loopback or every IPv6 address, else the one
-address it listens on. The daemon looks them up only while an app
-watches, at once and every 3 s (Linux: `/proc/net/tcp{,6}` and the
-processes' open sockets; macOS: `lsof`; Windows: `GetExtendedTcpTable`),
-and sends `session.updated` when they change; an ended session has none,
-and with no app watching the last ones are dropped. Omitted when none, and
-by older daemons. The app offers to open each one: it forwards the port
-(as for `open_url`) and opens `http://localhost:<local port>/`.
+descendants listen on that serve a page at `/`, `[Port]` sorted by
+`port`: `{port, host}`, `host` being the address an SSH `direct-tcpip`
+channel reaches it at — `127.0.0.1` when it listens on the IPv4 loopback
+or every IPv4 address, else `::1` when on the IPv6 loopback or every IPv6
+address, else the one address it listens on. The daemon looks them up
+only while an app watches, at once and every 3 s (Linux:
+`/proc/net/tcp{,6}` and the processes' open sockets; macOS: `lsof`;
+Windows: `GetExtendedTcpTable`), and sends `session.updated` when they
+change; an ended session has none, and with no app watching the last ones
+are dropped. Omitted when none, and by older daemons. The app offers to
+open each one: it forwards the port (as for `open_url`) and opens
+`http://localhost:<local port>/`.
+
+A port serves a page (since 0.32.1; 0.32.0 listed every port) when, asked
+`GET / HTTP/1.1` with `Host: localhost:<port>` at `host`, it answers HTTP
+within 1 s with any status but 400, 404, 405 and 426 — a dev server's
+error page (5xx) or login (401, 403) still is one. A port that answers no
+HTTP (another protocol, TLS, nothing within 1 s) or one of those four
+statuses is left out: the agents and their MCP and IDE helpers listen on
+localhost ports that answer so. The daemon checks a port when it appears
+in the session's lookup and keeps the answer while the port stays there,
+so one that goes away and comes back (a restarted server) is checked
+again; one that served no page is checked again after 30 s (a server
+still starting).
 
 `state_since` (unix ms, host clock, since 0.27.0) is when the session entered
 its `state`, for an app to show how long an agent has worked, waited for

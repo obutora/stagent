@@ -59,6 +59,9 @@ type session struct {
 	// the probes that did not since the promotion.
 	agentSeen bool
 	missed    int
+	// pages holds whether each port the ports lookup lists for the
+	// session serves a page, while it is listed (ports.go).
+	pages map[wire.Port]pageVerdict
 
 	// promptGen is the session holder's current prompt watch (0: none),
 	// kept while a claude approval of the session holds its hook;
