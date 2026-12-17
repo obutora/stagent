@@ -331,6 +331,8 @@ func (b *Bridge) dispatch(m *wire.Msg) {
 		b.enqueue(targetWorktreePRs, m, serveWorktree(b, b.doWorktreePRs))
 	case m.Method == wire.MethodWorktreeRemove:
 		b.enqueue(targetRemove, m, serveWorktree(b, b.doWorktreeRemove))
+	case m.Method == wire.MethodPrivacyStatus:
+		b.enqueue(targetPrivacy, m, b.privacyStatus)
 	case m.Method == wire.MethodRelayDiscard:
 		b.relayDiscard(m)
 	case relayQueued[m.Method]:

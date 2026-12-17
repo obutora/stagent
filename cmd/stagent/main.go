@@ -19,6 +19,7 @@ import (
 	"github.com/obutora/stagent/internal/install"
 	"github.com/obutora/stagent/internal/loginenv"
 	"github.com/obutora/stagent/internal/openurl"
+	"github.com/obutora/stagent/internal/privacy"
 	"github.com/obutora/stagent/internal/progstatus"
 	"github.com/obutora/stagent/internal/schedagent"
 	"github.com/obutora/stagent/internal/statusline"
@@ -130,6 +131,8 @@ func dispatch(args []string) int {
 		return loginenv.Dump()
 	case "spawn-task":
 		return spawnTask(rest)
+	case "privacy-probe": // internal (privacy.status, macOS): run by a launchd job
+		return privacy.ProbeMain(rest)
 	case "task":
 		return task.Main(rest)
 	case "schedule":

@@ -127,7 +127,7 @@ created its stdin pipe — the app — ends.
 - Apart from `host_id` (below), a key missing from an answer is read as
   its default, never as a sign of an older host. A method an older host
   answers `unknown_method` (`host_screen.*`, `usage.get`,
-  `session.set_nickname`, `session.resume_at`, `session.end_later`, `session.set_muted`) is shown as needing the stagent update only as
+  `session.set_nickname`, `session.resume_at`, `session.end_later`, `session.set_muted`, `privacy.status`) is shown as needing the stagent update only as
   a safety net: such a host is older than the pin and is updated as a
   whole anyway.
 - `protocol` stays 1. Raising it would make every app already released
@@ -182,6 +182,7 @@ created its stdin pipe — the app — ends.
 | `relay.start` | `{relay_id, harness, model?, repo?, clone?, name?, branch?, cwd?, target_host, cols, rows, env?{}}` | `{task?, session, document, cloned?}` — unpacks, prepares the place to work and starts the agent (see "Relay") |
 | `relay.abort` | `{relay_id}` | `{}` — undoes a failed `relay.start` (see "Relay") |
 | `relay.discard` | `{relay_id}` | `{}` — removes what a relay left on the host but its document (see "Relay") |
+| `privacy.status` | `{}` | `{services[{service, status}], executable?, app_path?}` — the macOS privacy permissions stagent has (see "Privacy permissions") |
 
 `host_id` (32 lowercase hex chars) is 128 random bits stagent creates the
 first time it runs (`stagent install`, the bridge's `hello` or the daemon)
@@ -1725,6 +1726,62 @@ the one it was last relayed to. The client opens it by `host_id` (the
 saved connection it last used for that host) and `harness` +
 `conversation_id` (`transcript.get`), or `session_id` while that
 conversation id is still unknown.
+
+#### Privacy permissions (`privacy.status`)
+
+`privacy.status` (since 0.34.0, #2316) tells which macOS privacy permissions (TCC) the
+processes stagent starts on this Mac have, so that the app can show them
+and send the user to the System Settings pane granting one. It only
+reads: nothing it does makes macOS ask the user (it never calls
+`CGRequestScreenCaptureAccess` or anything else that prompts). It has its
+own queue and answers within about 10 s.
+
+```json
+{"services":[{"service":"full_disk_access","status":"granted"},{"service":"screen_recording","status":"denied"}],"executable":"/Users/u/.ssh-term/agent/SSH Term Agent.app/Contents/MacOS/stagent","app_path":"/Users/u/.ssh-term/agent/SSH Term Agent.app"}
+```
+
+- `services`: on macOS `full_disk_access` (Full Disk Access) and
+  `screen_recording` (Screen Recording), in this order; on any other OS
+  an empty array. `status` is `granted`, `denied` or `unknown`. A reader
+  skips a `service` it does not know and reads a `status` it does not
+  know as `unknown`, so later versions may add either.
+- `executable`: the file TCC holds responsible — the stagent the holders
+  are started with, symlinks resolved (`bin/stagent` links into the
+  bundle when stagent is installed as `SSH Term Agent.app`). This is what
+  the user adds to the list in System Settings.
+- `app_path`: the `.app` bundle `executable` is in
+  (`<bundle>.app/Contents/MacOS/<executable>`); absent when it is in none.
+  Both are absent on other OSes, and when the executable cannot be found.
+
+Why it is read the way holders start: on macOS the shells and agents of a
+kept session run under a holder started from a one-off launchd job in the
+GUI login session (see "Starting in the GUI login session" under
+Command-line tools). TCC holds the job's program — the stagent executable
+— responsible for them, not the app nor the SSH server; the bridge itself
+is a child of the app (or of sshd), so what it reads directly would be
+their permissions. So the bridge loads a one-off job into `gui/<uid>` the
+same way (label `com.obutora.stagent.privacy-<random>`, its plist in the
+run directory and deleted once loaded) running `stagent privacy-probe
+<out>`, which writes its findings to `<out>` (`privacy-<random>.json` in
+the run directory, owner-only) and removes its job; the bridge reads and
+deletes the file:
+
+- Full Disk Access: opening the user's
+  `~/Library/Application Support/com.apple.TCC/TCC.db` for reading (then
+  closing it at once): opened is `granted`, `EPERM`/`EACCES` is `denied`.
+  When that tells nothing (the file is missing, as on some Macs on macOS
+  27), the system's `/Library/Application Support/com.apple.TCC/TCC.db`
+  is opened the same way; anything else is `unknown`.
+- Screen Recording: `CGPreflightScreenCaptureAccess()` of CoreGraphics
+  (through `ebitengine/purego`, no cgo): true is `granted`, false
+  `denied`, not callable `unknown`.
+
+When there is no GUI login (`launchctl bootstrap gui/<uid>` fails), the
+probe does not answer within 10 s, or its answer cannot be read, every
+service is `unknown` and the reason goes to the bridge's stderr; it is
+never an error. A stagent older than the method answers it
+`unknown_method`: the app treats such a host as needing the stagent
+update.
 
 #### GitHub screen (Windows only)
 

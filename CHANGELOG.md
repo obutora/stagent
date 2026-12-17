@@ -3,6 +3,16 @@
 Each release's section is its GitHub release notes (`scripts/release.sh`
 publishes it with the binaries).
 
+## 0.34.0
+
+### Added
+
+- Privacy permissions (#2316, macOS): the bridge's `privacy.status` tells
+  whether stagent has Full Disk Access and Screen Recording, read from a
+  launchd job in the GUI login session as the holders are started (the
+  hidden `stagent privacy-probe`), without macOS asking the user; every
+  other OS answers no services.
+
 ## 0.33.0
 
 ### Added

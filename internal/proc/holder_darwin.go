@@ -10,8 +10,9 @@ import (
 	"strings"
 )
 
-// spawnLabelPrefix + the spawn name is the label of a spawn job.
-const spawnLabelPrefix = "com.obutora.stagent."
+// jobLabelPrefix + the job's name (the spawn name for a spawn job) is the
+// label of a job of BootstrapGUIJob.
+const jobLabelPrefix = "com.obutora.stagent."
 
 // SpawnHolder starts a detached holder. While the user is logged in to the
 // GUI it is started from a one-off launchd job in the GUI domain
@@ -57,25 +58,45 @@ func spawnViaGUI(exe string, args []string, dir string, env []string, logPath st
 	if err := writeSpec(specPath, spawnSpec{Args: args, Dir: dir, Env: env, Log: logPath}); err != nil {
 		return err
 	}
-	plistPath := filepath.Join(specDir, name+".plist")
-	if err := os.WriteFile(plistPath, []byte(spawnPlist(spawnLabelPrefix+name, exe, specPath, logPath)), 0o600); err != nil {
+	if err := BootstrapGUIJob(name, exe, []string{"spawn-task", specPath}, specDir, logPath); err != nil {
 		os.Remove(specPath)
+		return err
+	}
+	return nil
+}
+
+// BootstrapGUIJob starts `exe args...` once from a one-off launchd job in
+// the GUI domain (gui/<uid>), labelled jobLabelPrefix+name, the way the
+// holders are started: what it runs belongs to the GUI login session, and
+// macOS privacy settings (TCC) hold exe itself responsible for it, not the
+// process that asked. The job's plist is written to plistDir and removed
+// once launchd has read it. The job stays loaded after its process exits
+// until BootoutGUIJob; what it runs is expected to call it last. It fails
+// when there is no GUI login (launchctl refuses the job).
+func BootstrapGUIJob(name, exe string, args []string, plistDir, logPath string) error {
+	plistPath := filepath.Join(plistDir, name+".plist")
+	if err := os.WriteFile(plistPath, []byte(jobPlist(jobLabelPrefix+name, exe, args, logPath)), 0o600); err != nil {
 		return err
 	}
 	defer os.Remove(plistPath) // launchd has read it once bootstrap returns
 	if out, err := exec.Command("launchctl", "bootstrap", guiDomain(), plistPath).CombinedOutput(); err != nil {
-		os.Remove(specPath)
 		return fmt.Errorf("launchctl bootstrap %s: %v: %s", guiDomain(), err, strings.TrimSpace(string(out)))
 	}
 	return nil
 }
 
+// BootoutGUIJob removes the job BootstrapGUIJob started under name,
+// stopping its process if it still runs; a job already gone is no error.
+func BootoutGUIJob(name string) {
+	exec.Command("launchctl", "bootout", guiDomain()+"/"+jobLabelPrefix+name).Run()
+}
+
 func guiDomain() string { return "gui/" + strconv.Itoa(os.Getuid()) }
 
-// spawnPlist is the job running `exe spawn-task specPath` once.
-// AbandonProcessGroup keeps launchd from killing what the job leaves behind
-// when it ends; ProcessType Standard avoids Background's CPU throttling.
-func spawnPlist(label, exe, specPath, logPath string) string {
+// jobPlist is the job running `exe args...` once. AbandonProcessGroup
+// keeps launchd from killing what the job leaves behind when it ends;
+// ProcessType Standard avoids Background's CPU throttling.
+func jobPlist(label, exe string, args []string, logPath string) string {
 	var b strings.Builder
 	str := func(s string) {
 		b.WriteString("<string>")
@@ -91,8 +112,9 @@ func spawnPlist(label, exe, specPath, logPath string) string {
 	str(label)
 	b.WriteString("<key>ProgramArguments</key>\n<array>\n")
 	str(exe)
-	str("spawn-task")
-	str(specPath)
+	for _, a := range args {
+		str(a)
+	}
 	b.WriteString(`</array>
 <key>RunAtLoad</key>
 <true/>
@@ -113,8 +135,8 @@ func spawnPlist(label, exe, specPath, logPath string) string {
 // it starts the holder of the spec detached. cleanup removes the job, which
 // makes launchd stop this process; call it last.
 func RunSpawnTask(specPath string) (cleanup func(), err error) {
-	label := spawnLabelPrefix + strings.TrimSuffix(filepath.Base(specPath), ".json")
-	cleanup = func() { exec.Command("launchctl", "bootout", guiDomain()+"/"+label).Run() }
+	name := strings.TrimSuffix(filepath.Base(specPath), ".json")
+	cleanup = func() { BootoutGUIJob(name) }
 	s, err := readSpec(specPath)
 	if err != nil {
 		return cleanup, err
