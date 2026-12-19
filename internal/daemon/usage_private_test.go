@@ -204,6 +204,23 @@ func (e *apiEnv) checkSecretsKept() {
 
 const claudeAnswer = `{"five_hour":{"utilization":%v,"resets_at":"2026-11-14T08:00:00Z"},"seven_day":{"utilization":61,"resets_at":"2026-11-18T00:00:00Z"}}`
 
+func TestRefreshHarness(t *testing.T) {
+	cfg := fastConfig()
+	cfg.Usage.PrivateAPI = wire.UsagePrivateAPI{Claude: true, Codex: true}
+	e := startPrivateAPI(t, cfg)
+	c := e.app(false)
+	refresh := func(h string) {
+		call(t, c, wire.MethodUsageGet, wire.UsageGetParams{RefreshLimits: true, RefreshHarness: h}, &wire.UsageGetResult{})
+	}
+	refresh("unknown")
+	refresh(wire.HarnessCodex)
+	e.api.waitHits(t, "/codex", 1)
+	e.api.stillHits(t, "/claude", 0)
+	refresh(wire.HarnessClaude)
+	e.api.waitHits(t, "/claude", 1)
+	e.api.stillHits(t, "/codex", 1)
+}
+
 // With usage.private_api off (the default) no API is called, whether the
 // app is in front, the usage screen opens or time passes.
 func TestPrivateAPIOffCallsNothing(t *testing.T) {

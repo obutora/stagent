@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -68,9 +69,11 @@ func startBridgeFor(t *testing.T, bin, home string) *app {
 		t.Skip("bash not installed")
 	}
 	cmd := exec.Command(bin, "bridge")
+	// TMPDIR: the run directory can live under it (paths.resolveIPC); the
+	// bridge, the daemon it starts and this test's Layout must agree on it.
 	cmd.Env = []string{
 		"HOME=" + home, paths.EnvHome + "=" + home, daemonclient.EnvExe + "=" + bin,
-		"SHELL=" + bash, "PATH=/usr/bin:/bin",
+		"SHELL=" + bash, "PATH=/usr/bin:/bin", "TMPDIR=" + os.TempDir(),
 	}
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
@@ -355,6 +358,10 @@ func startInTerminal(t *testing.T, bin, home, id, program string) (ptmx *os.File
 func readLocal(t *testing.T, ptmx *os.File, got *[]byte, what string, done func([]byte) bool) {
 	t.Helper()
 	fd := int(ptmx.Fd())
+	// Past Fd, nothing else may use ptmx (the last readLocal of a test):
+	// its finalizer would then close the master under the poll, the
+	// session's terminal hangs up and the read never sees the redraw.
+	defer runtime.KeepAlive(ptmx)
 	buf := make([]byte, 32<<10)
 	deadline := time.Now().Add(waitLong)
 	for !done(*got) {

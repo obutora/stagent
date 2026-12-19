@@ -268,7 +268,7 @@ func (d *Daemon) limitStoppedLocked(s *session, h string, st limitstop.Stop, now
 	r.Find = &stopFind{Account: account, Model: st.Model, Windows: st.Windows}
 	if !d.resolveStopLocked(r, now) {
 		// Measure the account's windows again now.
-		d.apiOpened = true
+		d.apiOpened = limitRefresh{"": true}
 		d.nudgePrivateAPI()
 	}
 	if s.track.Hook == wire.StateWorking {

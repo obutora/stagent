@@ -23,9 +23,12 @@ type fakeAgy struct {
 	err  error
 }
 
-func (f *fakeAgy) run(context.Context, string, ...string) ([]byte, error) {
+func (f *fakeAgy) run(_ context.Context, _ string, args ...string) ([]byte, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if args[0] == "login" {
+		return []byte("Signed in as me@example.org (Google OAuth).\n"), f.err
+	}
 	f.runs++
 	if f.err != nil || f.out != nil {
 		return f.out, f.err
@@ -97,6 +100,9 @@ func TestAgyUsageScheduledAndRecorded(t *testing.T) {
 	if f.count() != 1 || !ok {
 		t.Fatalf("runs %d, account %v", f.count(), ok)
 	}
+	if a.AccountKey == "" || strings.Contains(a.AccountKey, "me@example.org") {
+		t.Fatal("signed-in account not identified privately")
+	}
 	var ids []string
 	for _, w := range a.Windows {
 		ids = append(ids, w.Window+"="+w.Label)
@@ -122,6 +128,9 @@ func TestAgyUsageScheduledAndRecorded(t *testing.T) {
 	e.advance(time.Second)
 	e.d.callAgy(ctx, s, true, false)
 	a, _ = agyAccount(t, e, dir)
+	if a.AccountKey != "" {
+		t.Fatal("unconfirmed login on cached windows")
+	}
 	for _, w := range a.Windows {
 		if w.Error == nil || w.Error.Code != wire.UsageErrCommand || w.UsedPercent == nil {
 			t.Fatalf("after a failure %+v", w)

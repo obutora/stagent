@@ -247,11 +247,11 @@ type Daemon struct {
 	usageSent  time.Time
 	usageTimer *time.Timer
 	// apiNudge asks the private API goroutine to look now; apiOpened (under
-	// mu): the usage screen was opened since it last looked. apiMu orders
+	// mu) holds the requested harnesses since it last looked. apiMu orders
 	// recording a call's result against turning the API off (taken before
 	// mu; see usage_private.go).
 	apiNudge  chan struct{}
-	apiOpened bool
+	apiOpened limitRefresh
 	apiMu     sync.Mutex
 
 	// Stopped agents (stopped.go): bootID is the current boot's; agents
@@ -900,9 +900,9 @@ func (d *Daemon) handle(ctx context.Context, cs *connState, m *wire.Msg) (any, e
 			return nil, err
 		}
 		if p.RefreshLimits && cs.refusal == nil {
-			d.refreshLimits()
+			d.refreshLimits(p.RefreshHarness)
 		}
-		return d.usageGet(p)
+		return d.usageGet(p, cs.refusal == nil)
 	case wire.MethodUsageReport:
 		var p wire.UsageReportParams
 		if err := rpc.Decode(m, &p); err != nil {

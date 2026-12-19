@@ -42,13 +42,15 @@ func (d *Daemon) callAgy(ctx context.Context, s *agyState, foreground, opened bo
 	a := d.opts.Agy
 	a.Bin = bin
 	m, aerr := a.Measure(ctx, d.opts.Now)
+	key := a.LoginKey(ctx)
 	if ctx.Err() != nil {
 		return
 	}
 	next := s.sched.Done(now, aerr)
 	dir := d.agyAccountDir()
+	loginChanged := d.limits.SetAgyLogin(key)
 	if aerr == nil {
-		if d.recordLimits(wire.HarnessAntigravity, dir, m) {
+		if d.recordLimits(wire.HarnessAntigravity, dir, m) || loginChanged {
 			d.usageChanged()
 		}
 		return
@@ -65,7 +67,7 @@ func (d *Daemon) callAgy(ctx context.Context, s *agyState, foreground, opened bo
 	if err != nil {
 		d.logf("daemon: usage limits: %v", err)
 	}
-	if changed {
+	if changed || loginChanged {
 		d.usageChanged()
 	}
 }

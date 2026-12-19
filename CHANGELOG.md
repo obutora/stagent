@@ -3,6 +3,19 @@
 Each release's section is its GitHub release notes (`scripts/release.sh`
 publishes it with the binaries).
 
+## 0.35.0
+
+### Added
+
+- `usage.get` can refresh a single provider with `refresh_harness`.
+  Limit measurements include an optional `account_key` so SSH Term
+  can group the same login across hosts.
+
+### Fixed
+
+- Switching accounts no longer carries over the previous login's
+  measurements when a refresh fails.
+
 ## 0.34.0
 
 ### Added

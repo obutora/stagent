@@ -22,7 +22,13 @@ const defaultPrivateAPITick = 15 * time.Second
 
 // privateAPIHarnesses are the harnesses with a private API, in the order
 // they are called.
-var privateAPIHarnesses = []string{wire.HarnessClaude, wire.HarnessCodex}
+var privateAPIHarnesses = [...]string{wire.HarnessClaude, wire.HarnessCodex}
+
+// limitRefresh coalesces requests while a measurement is in flight.
+// The empty name requests every harness.
+type limitRefresh map[string]bool
+
+func (r limitRefresh) wants(h string) bool { return r[""] || r[h] }
 
 // runPrivateAPI looks every PrivateAPITick, and when nudged, for an
 // account whose private API is due, until shutdown.
@@ -39,17 +45,25 @@ func (d *Daemon) runPrivateAPI() {
 	t := time.NewTicker(d.opts.PrivateAPITick)
 	defer t.Stop()
 	sched := map[string]*usage.APISchedule{}
-	omp := &ompState{}
+	omp := &ompState{live: map[string]*usage.APISchedule{}}
+	for _, h := range privateAPIHarnesses {
+		omp.live[h] = &usage.APISchedule{}
+	}
 	agy := &agyState{}
 	for {
 		d.mu.Lock()
 		foreground := d.appForegroundLocked()
 		opened := d.apiOpened
-		d.apiOpened = false
+		d.apiOpened = nil
 		d.mu.Unlock()
+		// A targeted refresh must not pull other foreground calls
+		// forward. The regular tick still services those.
+		if len(opened) != 0 && !opened[""] {
+			foreground = false
+		}
 		d.callPrivateAPI(ctx, sched, foreground, opened)
 		d.callOmp(ctx, omp, foreground, opened)
-		d.callAgy(ctx, agy, foreground, opened)
+		d.callAgy(ctx, agy, foreground, opened.wants(wire.HarnessAntigravity))
 		select {
 		case <-d.shutdown:
 			return
@@ -60,7 +74,7 @@ func (d *Daemon) runPrivateAPI() {
 }
 
 // callPrivateAPI calls the private API of each account that is on and due.
-func (d *Daemon) callPrivateAPI(ctx context.Context, sched map[string]*usage.APISchedule, foreground, opened bool) {
+func (d *Daemon) callPrivateAPI(ctx context.Context, sched map[string]*usage.APISchedule, foreground bool, opened limitRefresh) {
 	d.mu.Lock()
 	on := d.eff.Usage.PrivateAPI
 	d.mu.Unlock()
@@ -74,7 +88,7 @@ func (d *Daemon) callPrivateAPI(ctx context.Context, sched map[string]*usage.API
 			sched[h] = s
 		}
 		now := d.opts.Now()
-		if !s.Due(now, foreground, opened) {
+		if !s.Due(now, foreground, opened.wants(h)) {
 			continue
 		}
 		a := d.privateAPIAccount(h)
@@ -132,9 +146,17 @@ func (d *Daemon) privateAPIAccount(h string) usage.Account {
 }
 
 // refreshLimits asks for the calls the opened usage screen allows.
-func (d *Daemon) refreshLimits() {
+func (d *Daemon) refreshLimits(h string) {
+	switch h {
+	case "", wire.HarnessClaude, wire.HarnessCodex, wire.HarnessAntigravity:
+	default:
+		return
+	}
 	d.mu.Lock()
-	d.apiOpened = true
+	if d.apiOpened == nil {
+		d.apiOpened = limitRefresh{}
+	}
+	d.apiOpened[h] = true
 	d.mu.Unlock()
 	d.nudgePrivateAPI()
 }

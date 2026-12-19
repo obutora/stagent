@@ -40,7 +40,8 @@ func OmpHarness(provider string) (h string, ok bool) {
 
 // OmpMeasurement is what omp told for the account of one harness.
 type OmpMeasurement struct {
-	Harness string
+	Harness    string
+	AccountKey string // live reports only; history does not prove a login
 	Measurement
 }
 
@@ -51,9 +52,18 @@ type OmpUsage struct {
 	Run func(ctx context.Context, bin string, args ...string) ([]byte, error)
 }
 
-// Live runs `omp usage --json`.
-func (o OmpUsage) Live(ctx context.Context) ([]OmpMeasurement, *APIError) {
-	return o.call(ctx, ParseOmpLive, "usage", "--json")
+// Live runs `omp usage --json`, optionally for one harness only.
+func (o OmpUsage) Live(ctx context.Context, harness string) ([]OmpMeasurement, *APIError) {
+	if harness == "" {
+		return o.call(ctx, ParseOmpLive, "usage", "--json")
+	}
+	for provider, h := range ompHarnesses {
+		if h == harness {
+			ms, err := o.call(ctx, ParseOmpLive, "usage", "--json", "--provider", provider)
+			return slices.DeleteFunc(ms, func(m OmpMeasurement) bool { return m.Harness != h }), err
+		}
+	}
+	return nil, &APIError{Code: wire.UsageErrCommand, Message: "unknown omp provider"}
 }
 
 // History runs `omp usage --history --json --days 1` and takes the newest
@@ -89,7 +99,11 @@ type ompLive struct {
 	Reports *[]struct {
 		Provider  string `json:"provider"`
 		FetchedAt int64  `json:"fetchedAt"`
-		Limits    []struct {
+		Metadata  struct {
+			AccountID string `json:"accountId"`
+			Email     string `json:"email"`
+		} `json:"metadata"`
+		Limits []struct {
 			Scope struct {
 				WindowID string `json:"windowId"`
 				Tier     string `json:"tier"`
@@ -106,8 +120,8 @@ type ompLive struct {
 	} `json:"reports"`
 }
 
-// ParseOmpLive maps `omp usage --json`: per provider the newest report
-// (omp reports each account it holds), each limit given as a percentage
+// ParseOmpLive maps `omp usage --json`: per account the newest report
+// (one per provider if unidentified), each limit given as a percentage
 // with a window becoming a Window (ompWindowID).
 func ParseOmpLive(b []byte) ([]OmpMeasurement, error) {
 	var v ompLive
@@ -137,8 +151,9 @@ func ParseOmpLive(b []byte) ([]OmpMeasurement, error) {
 		if len(ws) == 0 {
 			continue
 		}
-		m := OmpMeasurement{Harness: h, Measurement: Measurement{Source: wire.UsageSourceOmpUsage, Windows: ws, At: time.UnixMilli(r.FetchedAt)}}
-		i := slices.IndexFunc(out, func(o OmpMeasurement) bool { return o.Harness == h })
+		key := loginKey(h, r.Metadata.AccountID, r.Metadata.Email)
+		m := OmpMeasurement{Harness: h, AccountKey: key, Measurement: Measurement{Source: wire.UsageSourceOmpUsage, Windows: ws, At: time.UnixMilli(r.FetchedAt)}}
+		i := slices.IndexFunc(out, func(o OmpMeasurement) bool { return o.Harness == h && o.AccountKey == key })
 		switch {
 		case i < 0:
 			out = append(out, m)

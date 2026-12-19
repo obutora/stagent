@@ -2758,7 +2758,7 @@ max 1 MiB.
 | `schedule.pause` / `schedule.resume` | `{id}` | `ScheduleEntry`; refused to a coding agent's process tree |
 | `schedule.run_now` | `{id}` | the run started (`trigger: now`); `busy` while the previous run runs; refused to a coding agent's process tree |
 | `schedule.output` | `{id, run_id, session_id?, before?, max_bytes?}` | `{data, start, end, first, gone?}` — a page of a try's output (`session_id`; omitted: the newest try) from the disk, as `session.scrollback`; `gone: true` once it is no longer kept |
-| `usage.get` | `{tz?, from?, to?, refresh_limits?, daily?}` | `{scanning, scanned_at?, counted[], days[], sessions[], limits[], conversations[], daily[]?}` — the tokens the agents spent on this host, by calendar day of `tz` (since 0.19.0, #1557; see "Usage"), and the limit windows measured (`limits`, since 0.19.0, #1559; see "Limit windows"). `refresh_limits: true` (since 0.19.0, #1563): the usage screen was opened, call the private API if allowed (see "Private API") |
+| `usage.get` | `{tz?, from?, to?, refresh_limits?, refresh_harness?, daily?}` | `{scanning, scanned_at?, counted[], days[], sessions[], limits[], conversations[], daily[]?}` — the tokens the agents spent on this host, by calendar day of `tz` (since 0.19.0, #1557; see "Usage"), and the limit windows measured (`limits`, since 0.19.0, #1559; see "Limit windows"). `refresh_limits: true` (since 0.19.0, #1563): the usage screen was opened, call the private API if allowed (see "Private API") |
 | `stopped.remove` | `{id}` | `{}` — the stopped agent (or, since 0.32.0, stopped shell) taken off the list (nothing when it is not listed; since 0.21.0, see "Stopped agents"); refused to a coding agent's process tree |
 | `relay.record` | `{relay_id, role, local, peer}` | `{}` — records one end of a relay's trace (since 0.26.0, see "Relay"); refused to a coding agent's process tree |
 | `delegation.answer` | `{id, approve, lang?}` | `{delegation}` — approves (starts the child) or refuses a pending delegation request; the first answer counts, a later one is `closed` (since 0.31.0, see "Delegation requests"); refused to a coding agent's process tree |
@@ -3975,7 +3975,7 @@ the start, its earlier counts dropped. The counts of a file that is gone
 stay. The index has a version: a stagent that counts differently reads
 everything again. Deleting the file only costs a rescan.
 
-`usage.get {tz?, from?, to?, refresh_limits?}`:
+`usage.get {tz?, from?, to?, refresh_limits?, refresh_harness?, daily?}`:
 
 - `tz`: the IANA time zone (`Asia/Tokyo`) whose calendar days the counts
   are summed by — the phone's; absent: UTC. An unknown zone is
@@ -3986,6 +3986,11 @@ everything again. Deleting the file only costs a rescan.
 - `refresh_limits` (since 0.19.0, #1563): `true` when the usage screen was
   opened: the private API is called for the limit windows if allowed (see
   "Private API"). Ignored from a coding agent's process tree.
+- `refresh_harness` (optional): with `refresh_limits: true`, request a
+  measurement only for `claude`, `codex` or `antigravity`. Empty or
+  omitted requests all; an unknown name requests none. This does not
+  filter the reply or bypass the waits. The reply gives the current
+  values; watch `usage.changed` for new measurements.
 - `daily` (since 0.24.0, #1864): `true` returns `daily[]` instead of the rows: `days`
   and `sessions` come back `[]`, so even all time stays small. `limits`
   is as usual.
@@ -4079,6 +4084,11 @@ account:
   you do not know). A Codex window of another length is `<minutes>m`
   (e.g. `1440m`). For antigravity (since 0.25.0, #1899) the account is
   Antigravity CLI's home, `~/.gemini/antigravity-cli`.
+- `account_key` (optional): an opaque digest identifying the logged-in
+  account across hosts. Compare it together with `harness`, not with
+  `config_dir`. Absent when logged out, when no stable identity is
+  available, or for requests from a coding agent's process tree. Do not
+  merge accounts on the basis of a missing key.
 - `label` (optional, since 0.25.0, #1899): the name of the quota group a scoped
   window counts, as the harness wrote it (Antigravity's `Claude and GPT
   models`); absent on every other window (Claude's `seven_day_<model>`
@@ -4272,15 +4282,17 @@ Not run when `STAGENT_HOME` is set.
 - `omp usage --json` (omp calls the providers) only when the private API
   would be called (the schedule of "Private API": in front at most once
   per 15 minutes, `refresh_limits` after 5 minutes, the same waits after
-  a failure), whether or not `usage.private_api` is on. Per provider the
-  report with the newest `fetchedAt` (the `measured_at`); its `limits`
+  a failure), whether or not `usage.private_api` is on. The waits apply
+  per provider. A single-provider refresh passes `--provider anthropic`
+  or `--provider openai-codex` to omp. For each provider and identifiable
+  account use the report with the newest `fetchedAt` (`measured_at`); its `limits`
   with `amount.unit` `percent`.
 - Each run times out after 15 s. Providers: `anthropic` → `claude`, its
   account the one the statusLine and the private API record under
   (`CLAUDE_CONFIG_DIR`, else `~/.claude`); `openai-codex` → `codex`
-  (`CODEX_HOME`, else `~/.codex`); others are ignored. So omp's login is
-  taken as the host's Claude / Codex account and its windows merge with
-  the other sources' (the newest measurement wins), not a second row.
+  (`CODEX_HOME`, else `~/.codex`); others are ignored. Live reports with
+  an account key join the native login only when the keys match. History
+  alone never establishes a login.
 - Windows: `5h` → `five_hour`, `7d` → `seven_day`, `7d` with
   `scope.tier` X → `seven_day_<x>` (lowercase, e.g. `seven_day_fable`),
   another window by its `durationMs` (`<minutes>m`); a window omp does
@@ -4300,8 +4312,9 @@ daemon's `PATH`, else in the per-user tool directories (`~/.local/bin`,
 slash command in print mode (no agent turn, no quota spent, no
 conversation left, no hook events), for the quota of the account agy is
 logged in to, with no setting. agy calls Google's quota API with its own
-login; stagent never reads agy's token. Not run when `STAGENT_HOME` is
-set.
+login; stagent never reads agy's token. The daemon checks the current
+OAuth account with `agy login --status` alongside `/usage`. Not run when
+`STAGENT_HOME` is set.
 
 - Run only when the private API would be called (the schedule of
   "Private API": in front at most once per 15 minutes, `refresh_limits`

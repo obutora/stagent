@@ -548,9 +548,10 @@ func TestSpawnFindsAgentsOutsideTheExecPath(t *testing.T) {
 		"export PATH=\"$HOME/profile-bin:$PATH\"\nexport MYVAR=from-profile\necho noise from the profile\n")
 
 	cmd := exec.Command(bin, "bridge")
+	// TMPDIR as in startBridgeFor: the run directory can live under it.
 	cmd.Env = []string{
 		"HOME=" + home, paths.EnvHome + "=" + home, daemonclient.EnvExe + "=" + bin,
-		"SHELL=" + bash, "PATH=/usr/bin:/bin",
+		"SHELL=" + bash, "PATH=/usr/bin:/bin", "TMPDIR=" + os.TempDir(),
 	}
 	stdin, err := cmd.StdinPipe()
 	if err != nil {

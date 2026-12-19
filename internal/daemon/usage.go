@@ -52,13 +52,16 @@ func (d *Daemon) runUsage() {
 
 // usageGet answers usage.get and asks for a scan, so the next
 // usage.changed brings what the transcripts gained since the last one.
-func (d *Daemon) usageGet(p wire.UsageGetParams) (wire.UsageGetResult, error) {
+func (d *Daemon) usageGet(p wire.UsageGetParams, app bool) (wire.UsageGetResult, error) {
 	select {
 	case d.usageNudge <- struct{}{}:
 	default:
 	}
 	r, err := d.usage.Report(p)
-	if err == nil {
+	if err == nil && app {
+		r.Limits = d.limits.ReportForApp(d.opts.Now())
+		d.identifyAccounts(&r)
+	} else if err == nil {
 		r.Limits = d.limits.Report(d.opts.Now())
 	}
 	return r, err
@@ -111,6 +114,9 @@ func (d *Daemon) usageReport(p wire.UsageReportParams) error {
 // notifies what the windows call for (usage_alerts.go) and reports
 // whether a value changed. Every source records through it.
 func (d *Daemon) recordLimits(h, configDir string, m usage.Measurement) bool {
+	if m.Source != wire.UsageSourceOmpUsage {
+		m.Owner = d.currentLogin(h, configDir)
+	}
 	changed, err := d.limits.Record(h, configDir, m)
 	if err != nil {
 		d.logf("daemon: usage limits: %v", err)

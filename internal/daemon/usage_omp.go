@@ -28,20 +28,28 @@ const defaultOmpHistoryEvery = 2 * time.Minute
 
 // ompState is what the goroutine remembers between looks.
 type ompState struct {
-	live      usage.APISchedule
+	live      map[string]*usage.APISchedule
 	historyAt time.Time       // the last read of the snapshots
 	measured  map[string]bool // the harnesses omp has told windows of
 }
 
 // callOmp runs omp's usage command when due.
-func (d *Daemon) callOmp(ctx context.Context, s *ompState, foreground, opened bool) {
+func (d *Daemon) callOmp(ctx context.Context, s *ompState, foreground bool, opened limitRefresh) {
 	if d.opts.OmpBin == nil {
 		return
 	}
 	now := d.opts.Now()
-	historyDue := s.historyAt.IsZero() || now.Sub(s.historyAt) >= d.opts.OmpHistoryEvery
-	liveDue := s.live.Due(now, foreground, opened)
-	if !historyDue && !liveDue {
+	targeted := len(opened) != 0 && !opened[""]
+	historyDue := !targeted && (s.historyAt.IsZero() || now.Sub(s.historyAt) >= d.opts.OmpHistoryEvery)
+	var due [len(privateAPIHarnesses)]string
+	n := 0
+	for _, h := range privateAPIHarnesses {
+		if s.live[h].Due(now, foreground, opened.wants(h)) {
+			due[n] = h
+			n++
+		}
+	}
+	if !historyDue && n == 0 {
 		return
 	}
 	bin := d.opts.OmpBin()
@@ -61,25 +69,33 @@ func (d *Daemon) callOmp(ctx context.Context, s *ompState, foreground, opened bo
 		}
 		d.recordOmp(s, ms)
 	}
-	if !liveDue {
+	// Keep the single bulk command for a normal poll when both are
+	// due. Never pull in a provider on cooldown or not requested.
+	if n == len(privateAPIHarnesses) && !targeted {
+		d.liveOmp(ctx, s, o, now, "", privateAPIHarnesses[:])
 		return
 	}
-	ms, aerr := o.Live(ctx)
+	for _, h := range due[:n] {
+		d.liveOmp(ctx, s, o, now, h, []string{h})
+	}
+}
+
+func (d *Daemon) liveOmp(ctx context.Context, s *ompState, o usage.OmpUsage, now time.Time, filter string, harnesses []string) {
+	ms, aerr := o.Live(ctx, filter)
 	if ctx.Err() != nil {
 		return
 	}
-	next := s.live.Done(now, aerr)
-	if aerr == nil {
-		d.recordOmp(s, ms)
-		return
-	}
-	d.logf("daemon: omp usage: %s (next run %s)", aerr.Message, next.Format(time.RFC3339))
 	changed := false
-	for _, h := range privateAPIHarnesses {
+	for _, h := range harnesses {
+		next := s.live[h].Done(now, aerr)
+		if aerr == nil {
+			continue
+		}
+		d.logf("daemon: omp usage: %s: %s (next run %s)", h, aerr.Message, next.Format(time.RFC3339))
 		if !s.measured[h] {
 			continue
 		}
-		c, err := d.limits.RecordError(h, d.privateAPIAccount(h).Dir, wire.UsageLimitError{
+		c, err := d.limits.RecordOmpError(h, d.privateAPIAccount(h).Dir, wire.UsageLimitError{
 			Code: aerr.Code, Message: aerr.Message, At: now.UnixMilli(), RetryAt: next.UnixMilli(),
 		})
 		if err != nil {
@@ -87,18 +103,31 @@ func (d *Daemon) callOmp(ctx context.Context, s *ompState, foreground, opened bo
 		}
 		changed = changed || c
 	}
+	if aerr == nil && d.limits.SetOmpLogins(harnesses, ms) {
+		changed = true
+	}
+	if aerr == nil {
+		d.recordOmp(s, ms)
+	}
 	if changed {
 		d.usageChanged()
 	}
 }
 
-// recordOmp records what omp told under the accounts the statusLine, the
-// rollouts and the private API record under (privateAPIAccount): omp's
-// Claude login is taken for the host's Claude account, its Codex login
-// for the Codex one.
+// recordOmp keeps the newest report per provider for the directory-based
+// cache, alerts and resume. The app also gets the individual live logins.
 func (d *Daemon) recordOmp(s *ompState, ms []usage.OmpMeasurement) {
 	changed := false
-	for _, m := range ms {
+	for len(ms) > 0 {
+		m := ms[0]
+		ms = ms[1:]
+		// Both parsers group the reports by harness.
+		for len(ms) > 0 && ms[0].Harness == m.Harness {
+			if ms[0].At.After(m.At) {
+				m = ms[0]
+			}
+			ms = ms[1:]
+		}
 		if s.measured == nil {
 			s.measured = map[string]bool{}
 		}

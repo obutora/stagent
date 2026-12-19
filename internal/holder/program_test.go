@@ -73,11 +73,13 @@ printf '\033]7501;state=done:app=terraform\033\\'; read y; read z`)
 }
 
 // A shell command's end (OSC 133 C … D) reaches the daemon with its exit
-// code and how long it ran.
+// code and how long it ran. The holder times C to D as it reads them, so
+// the duration can fall a few ms short of the sleep (C read late, D read
+// at once: 199 on a fast Linux box); the check leaves that slack.
 func TestCommandEndReachesTheDaemon(t *testing.T) {
 	l := isolate(t)
 	d := startFakeDaemon(t, l)
-	_, done := startDetached(t, l, 80, 24, "sh", "-c", `printf '\033]133;A\007$ \033]133;C\007'; sleep 0.2
+	_, done := startDetached(t, l, 80, 24, "sh", "-c", `printf '\033]133;A\007$ \033]133;C\007'; sleep 0.3
 printf '\033]133;D;3\007\033]133;A\007$ '`)
 	from := 0
 	m := d.waitFor(t, &from, "holder.command_done", func(m *wire.Msg) bool { return m.Method == wire.MethodHolderCommandDone })

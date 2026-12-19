@@ -142,6 +142,45 @@ func TestOmpLiveGatedAndErrors(t *testing.T) {
 	})
 }
 
+func TestRefreshHarnessCommands(t *testing.T) {
+	agy := &fakeAgy{}
+	runs := make(chan string, 4)
+	e := startDaemon(t, fastConfig(), Options{
+		AgyBin: func() string { return "/fake/agy" },
+		Agy:    usage.AgyUsage{Run: agy.run},
+		OmpBin: func() string { return "/fake/omp" },
+		Omp: usage.OmpUsage{Run: func(_ context.Context, bin string, args ...string) ([]byte, error) {
+			cmd := strings.Join(args, " ")
+			if strings.Contains(cmd, "--history") {
+				return []byte(`{"entries":[]}`), nil
+			}
+			runs <- cmd
+			return os.ReadFile(filepath.Join("..", "usage", "testdata", "omp-usage-more.json"))
+		}},
+	})
+	c, _ := e.client()
+	refresh := func(h string) {
+		call(t, c, wire.MethodUsageGet, wire.UsageGetParams{RefreshLimits: true, RefreshHarness: h}, &wire.UsageGetResult{})
+	}
+	refresh(wire.HarnessCodex)
+	waitFor(t, "Codex measurement", func() bool {
+		return len(windows(t, c, wire.HarnessCodex, filepath.Join(e.layout.Home, ".codex"))) > 0
+	})
+	if got := <-runs; got != "usage --json --provider openai-codex" {
+		t.Fatalf("Codex refresh: %s", got)
+	}
+	if agy.count() != 0 || len(windows(t, c, wire.HarnessClaude, filepath.Join(e.layout.Home, ".claude"))) != 0 {
+		t.Fatal("Codex refresh also measured another harness")
+	}
+	refresh(wire.HarnessClaude)
+	waitFor(t, "independent Claude refresh", func() bool { return len(runs) > 0 })
+	if got := <-runs; got != "usage --json --provider anthropic" {
+		t.Fatalf("Claude refresh: %s", got)
+	}
+	refresh(wire.HarnessAntigravity)
+	waitFor(t, "Antigravity refresh", func() bool { return agy.count() == 1 })
+}
+
 // Without omp nothing runs and nothing is recorded.
 func TestOmpNotInstalled(t *testing.T) {
 	f := &fakeOmp{}

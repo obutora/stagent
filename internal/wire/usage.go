@@ -38,6 +38,9 @@ type UsageGetParams struct {
 	// 5 minutes or has to wait (PROTOCOL.md "Private API"). Ignored from a
 	// coding agent's process tree.
 	RefreshLimits bool `json:"refresh_limits,omitempty"`
+	// RefreshHarness restricts RefreshLimits to one harness, not the
+	// returned windows. Empty requests all; unknown names request none.
+	RefreshHarness string `json:"refresh_harness,omitempty"`
 	// Daily: return Daily (one row per day and harness) instead of Days
 	// and Sessions, which come back empty, so even all time stays small.
 	Daily bool `json:"daily,omitempty"`
@@ -359,6 +362,9 @@ type UsageReportParams struct {
 type UsageLimits struct {
 	Harness   string `json:"harness"`
 	ConfigDir string `json:"config_dir"`
+	// AccountKey identifies a current login across hosts, not the host
+	// directory. A provider-scoped digest; absent for unidentified logins.
+	AccountKey string `json:"account_key,omitempty"`
 	// Plan is the account's plan when the harness tells it (Codex
 	// plan_type: "plus", "pro").
 	Plan    string             `json:"plan,omitempty"`

@@ -44,6 +44,14 @@ type Limits struct {
 	accounts []wire.UsageLimits
 	taken    uint64 // snapshots taken (under mu)
 
+	// Login state is never restored from saved windows.
+	ompLogins map[string][]OmpMeasurement
+	ompErrors map[string]*wire.UsageLimitError
+	agyLogin  string
+	// The legacy cache mixes the harness and omp. Keep the native
+	// measurements separately once omp also measures that directory.
+	native map[string]*wire.UsageLimits
+
 	writeMu sync.Mutex
 	written uint64 // the newest snapshot written (under writeMu)
 }
@@ -73,6 +81,7 @@ func OpenLimits(path string) *Limits {
 
 // Measurement is what one source measured for an account.
 type Measurement struct {
+	Owner   string // Login digest at measurement time, never a credential.
 	Source  string // wire.UsageSource*
 	Plan    string // the account's plan, when the source tells it
 	Windows []Window
@@ -98,7 +107,43 @@ func (l *Limits) Record(h, configDir string, m Measurement) (changed bool, err e
 	defer l.mu.Unlock()
 	i := l.accountLocked(h, configDir)
 	a := &l.accounts[i]
-	taken := false
+	if m.Source == wire.UsageSourceOmpUsage {
+		if l.native == nil {
+			l.native = make(map[string]*wire.UsageLimits)
+		}
+		if l.native[h] == nil {
+			n := *a
+			n.Windows = nil
+			for _, w := range a.Windows {
+				if w.Source != wire.UsageSourceOmpUsage {
+					n.Windows = append(n.Windows, w)
+				}
+			}
+			l.native[h] = &n
+		}
+	} else {
+		n := l.native[h]
+		if a.AccountKey != m.Owner {
+			// On restart the scanner replays the last rollout, including after logout.
+			if m.Source == wire.UsageSourceCodexRollout && slices.ContainsFunc(a.Windows, func(w wire.UsageLimitWindow) bool { return w.MeasuredAt >= m.At.UnixMilli() }) {
+				return false, nil
+			}
+			*a = wire.UsageLimits{Harness: h, ConfigDir: configDir, AccountKey: m.Owner}
+			if n != nil && n.ConfigDir == configDir {
+				*n = *a
+			}
+			changed = true
+		}
+		if n != nil && n.ConfigDir == configDir {
+			c, _ := recordWindows(n, m)
+			changed = changed || c
+		}
+	}
+	c, taken := recordWindows(a, m)
+	return changed || c, l.settleLocked(i, taken, &snap)
+}
+
+func recordWindows(a *wire.UsageLimits, m Measurement) (changed, taken bool) {
 	for _, w := range m.Windows {
 		kept := slices.IndexFunc(a.Windows, func(x wire.UsageLimitWindow) bool { return x.Window == w.ID })
 		var keptErr *wire.UsageLimitError
@@ -128,7 +173,7 @@ func (l *Limits) Record(h, configDir string, m Measurement) (changed bool, err e
 	if canFail(m.Source) && clearErrors(a) {
 		changed, taken = true, true
 	}
-	return changed, l.settleLocked(i, taken, &snap)
+	return changed, taken
 }
 
 // canFail reports whether source is measured by a call that can fail and
@@ -155,13 +200,32 @@ func (l *Limits) Has(h, configDir string) bool {
 // five_hour and seven_day with only the error. changed is whether a
 // window's error code or retry time changed; the file is written either
 // way.
-func (l *Limits) RecordError(h, configDir string, e wire.UsageLimitError) (changed bool, err error) {
+func (l *Limits) RecordError(h, configDir string, e wire.UsageLimitError) (bool, error) {
+	return l.recordError(h, configDir, e, false)
+}
+
+// RecordOmpError retains the last live reports, without marking unrelated native windows.
+func (l *Limits) RecordOmpError(h, configDir string, e wire.UsageLimitError) (bool, error) {
+	return l.recordError(h, configDir, e, true)
+}
+
+func (l *Limits) recordError(h, configDir string, e wire.UsageLimitError, omp bool) (changed bool, err error) {
 	var snap limitsSnapshot
 	defer l.write(&snap, &err)
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	i := l.accountLocked(h, configDir)
 	a := &l.accounts[i]
+	if omp {
+		if l.ompErrors == nil {
+			l.ompErrors = make(map[string]*wire.UsageLimitError)
+		}
+		l.ompErrors[h] = &e
+	} else if n := l.native[h]; n != nil && n.ConfigDir == configDir {
+		for j := range n.Windows {
+			n.Windows[j].Error = &e
+		}
+	}
 	if len(a.Windows) == 0 {
 		for _, id := range []string{wire.UsageWindowFiveHour, wire.UsageWindowSevenDay} {
 			a.Windows = append(a.Windows, wire.UsageLimitWindow{Window: id, Source: wire.UsageSourcePrivateAPI})
@@ -184,6 +248,9 @@ func (l *Limits) ClearErrors(h string) (changed bool, err error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	for i := len(l.accounts) - 1; i >= 0; i-- {
+		if n := l.native[h]; n != nil {
+			clearErrors(n)
+		}
 		if l.accounts[i].Harness == h && clearErrors(&l.accounts[i]) {
 			changed = true
 			if len(l.accounts[i].Windows) == 0 {
@@ -268,31 +335,43 @@ func (l *Limits) write(snap *limitsSnapshot, err *error) {
 // (in the order they were first measured), the others by id, then
 // extra_usage. A window whose reset time has passed
 // comes without its share, marked Reset.
-func (l *Limits) Report(now time.Time) []wire.UsageLimits {
+func (l *Limits) Report(now time.Time) []wire.UsageLimits { return l.report(now, false) }
+
+// ReportForApp includes the measurement owner for comparison with the current login.
+func (l *Limits) ReportForApp(now time.Time) []wire.UsageLimits { return l.report(now, true) }
+
+func (l *Limits) report(now time.Time, owners bool) []wire.UsageLimits {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	out := make([]wire.UsageLimits, 0, len(l.accounts))
 	for _, a := range l.accounts {
-		ws := make([]wire.UsageLimitWindow, len(a.Windows))
-		for i, w := range a.Windows {
-			if w.UsedPercent != nil && w.ResetsAt > 0 && w.ResetsAt <= now.UnixMilli() {
-				w.UsedPercent, w.Reset = nil, true
-			}
-			ws[i] = w
+		if !owners {
+			a.AccountKey = ""
 		}
-		slices.SortStableFunc(ws, func(x, y wire.UsageLimitWindow) int {
-			rx, ry := wire.UsageWindowRank(x.Window), wire.UsageWindowRank(y.Window)
-			if rx != ry || wire.UsageWindowScoped(x.Window) {
-				return cmp.Compare(rx, ry)
-			}
-			return cmp.Compare(x.Window, y.Window)
-		})
-		out = append(out, wire.UsageLimits{Harness: a.Harness, ConfigDir: a.ConfigDir, Plan: a.Plan, Windows: ws})
+		a.Windows = slices.Clone(a.Windows)
+		orderWindows(a.Windows, now)
+		out = append(out, a)
 	}
 	slices.SortFunc(out, func(x, y wire.UsageLimits) int {
 		return cmp.Or(cmp.Compare(harnessRank(x.Harness), harnessRank(y.Harness)), cmp.Compare(x.ConfigDir, y.ConfigDir))
 	})
 	return out
+}
+
+func orderWindows(ws []wire.UsageLimitWindow, now time.Time) {
+	for i := range ws {
+		w := &ws[i]
+		if w.UsedPercent != nil && w.ResetsAt > 0 && w.ResetsAt <= now.UnixMilli() {
+			w.UsedPercent, w.Reset = nil, true
+		}
+	}
+	slices.SortStableFunc(ws, func(x, y wire.UsageLimitWindow) int {
+		rx, ry := wire.UsageWindowRank(x.Window), wire.UsageWindowRank(y.Window)
+		if rx != ry || wire.UsageWindowScoped(x.Window) {
+			return cmp.Compare(rx, ry)
+		}
+		return cmp.Compare(x.Window, y.Window)
+	})
 }
 
 // harnessRank is the place of harness id in the registry; an unknown one

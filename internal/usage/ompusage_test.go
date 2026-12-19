@@ -137,7 +137,7 @@ func TestOmpUsageCommand(t *testing.T) {
 		gotArgs = append([]string{bin}, args...)
 		return readFixture(t, "omp-usage.json"), nil
 	}}
-	ms, aerr := o.Live(context.Background())
+	ms, aerr := o.Live(context.Background(), "")
 	if aerr != nil || len(ms) != 1 {
 		t.Fatalf("Live: %v %v", ms, aerr)
 	}
@@ -151,12 +151,12 @@ func TestOmpUsageCommand(t *testing.T) {
 	o.Run = func(context.Context, string, ...string) ([]byte, error) {
 		return nil, errors.New("exit status 1: secret token xyz")
 	}
-	_, aerr = o.Live(context.Background())
+	_, aerr = o.Live(context.Background(), "")
 	if aerr == nil || aerr.Code != wire.UsageErrCommand || strings.Contains(aerr.Message, "xyz") {
 		t.Fatalf("failed run: %+v", aerr)
 	}
 	o.Run = func(context.Context, string, ...string) ([]byte, error) { return []byte("oops"), nil }
-	if _, aerr = o.Live(context.Background()); aerr == nil || aerr.Code != wire.UsageErrBadResponse {
+	if _, aerr = o.Live(context.Background(), ""); aerr == nil || aerr.Code != wire.UsageErrBadResponse {
 		t.Fatalf("bad output: %+v", aerr)
 	}
 }
