@@ -5307,6 +5307,7 @@ JSON-RPC envelopes. Times are unix milliseconds.
 | `page` | `{t, key, messages[], cursor}` — reply to `older` |
 | `detail` | `{t, call_id, subagent?, found, input?, output?, patch?, subagents?, truncated}` — reply to `detail` (since 0.30.0, see "Tool detail"; `subagent` and `subagents` since 0.31.0, see "Subagents") |
 | `subagents` | `{t, key, call_id, subagents[]}` — the subagents of a `tool` row sent before, as they are now (since 0.31.0, see "Subagents") |
+| `draft` | `{t, key, reset, text}` — the reply the agent is writing, before the transcript has it (since 0.36.0, see "The reply being written") |
 | `error` | `{t, message}` — non-fatal (bad request, failing multiplexer query, unreadable transcript) |
 
 `target` is sent after `hello` and then whenever any of its members
@@ -5459,6 +5460,47 @@ their argument schemas):
 | opencode | the tool part's `id` | write (`content`), edit (`oldString`/`newString`), multiedit (`edits[]`), patch (`patchText`, a patch) | the same |
 | grok | `toolCallId` | write (`content`), edit / search_replace (`old_string`/`new_string`); the paths of the other calls of `write` / `edit` / `delete` / `move` kind (input path, `locations`) 0/0 | write, edit, search_replace |
 | antigravity | the result's step index | write_file (`Content`), edit_file (`Target`/`Replacement`), replace_file_content (`TargetContent`/`ReplacementContent`), multi_replace_file_content (`ReplacementChunks[]`), write_to_file (`CodeContent`) | the same |
+
+### The reply being written (`draft`)
+
+(Since 0.36.0, every OS.) A harness records a message once it is complete;
+`draft` brings its text while it streams. `follow_protocol` stays 1: the
+frame is an addition, which older apps skip.
+
+`{t: "draft", key, reset, text}`: with `reset: true`, `text` replaces the
+draft of agent `key` (`""`: there is none any more); with `reset: false` it
+is appended. An app shows a non-empty draft as the agent's reply after the
+last message, and **drops it with every `messages` frame** (`reset` or
+not): when part of it is still being written after those rows, a `draft`
+with `reset: true` follows at once. So a reply never shows twice, and a
+finished one is the transcript's row like any other. The text is
+unfinished Markdown (an open code fence, half a table).
+
+The text comes from the harness's hooks or stagent's extension in it, so
+only a harness integrated by `stagent integrate` streams; the chat view of
+the others shows each message once it is complete, as before.
+
+| harness | from | steps |
+|---|---|---|
+| claude | its `MessageDisplay` hook | whole lines, as Claude Code shows them |
+| qwen | its `MessageDisplay` hook | at most every 200 ms |
+| omp, pi | `message_update` / `message_end` in the extension | at most every 150 ms |
+| opencode | `session.text.delta` / `session.text.ended` in the plugin | at most every 150 ms |
+| codex, copilot, grok, antigravity | none | no draft |
+
+They keep one file per conversation,
+`~/.ssh-term/agent/state/drafts/<harness>/<file name of its transcript>`
+(owner-only, `{"id", "text", "final"}`: the message's id, its whole text so
+far, whether it is complete), replaced as the text grows, marked complete by
+the hook of the turn's end (Claude Code writes the record after its `Stop`
+hook) and removed by that of the next prompt (not OpenCode's, which may
+come late) or the session's end; one left behind is swept after a day. `stagent hook` handles `MessageDisplay` itself
+(nothing reaches the daemon) and skips a subagent's (`agent_id`).
+`stagent follow` looks at the followed conversation's file every 100 ms and
+leaves out what the transcript's assistant rows already hold. A draft not
+written to for 60 s, or complete for 10 s without its record, is dropped.
+A conversation whose transcript does not exist yet has no draft (Pi and
+omp may create it only with the first reply).
 
 ### Subagents (`subagents`, `subagents` frame, `detail`)
 
@@ -6748,11 +6790,12 @@ Qwen Code (since #1587) reads the hooks of an extension of stagent's,
 `$QWEN_HOME/extensions/stagent/qwen-extension.json` (default
 `~/.qwen/extensions/`), along with those of its settings and in a folder it
 does not trust too; stagent never edits Qwen Code's `settings.json` (JSON
-with comments). The manifest (`name` `stagent`, `version` `1.0.0`) holds
+with comments). The manifest (`name` `stagent`, `version` `1.1.0`) holds
 Claude Code's hooks form for `SessionStart`, `SessionEnd`,
 `UserPromptSubmit`, `Stop`, `StopFailure` (a turn that ended on an API
-error, read as `Stop`), `Notification`, `PermissionRequest`, `PreToolUse`
-and `PostToolUse` (every tool: no `matcher`), each one command hook
+error, read as `Stop`), `Notification`, `PermissionRequest`, `PreToolUse`,
+`PostToolUse` (every tool: no `matcher`) and `MessageDisplay` (since
+0.36.0, see "The reply being written"), each one command hook
 `stagent hook qwen <event>` with `timeout` 10 (seconds) and no `async`,
 so Qwen Code waits for it and the events keep their order. The command is
 bash's (`[ -x '<bin>' ] && '<bin>' hook qwen <event> || true`), on Windows

@@ -60,7 +60,7 @@ func TestQwenExtension(t *testing.T) {
 		t.Errorf("manifest %+v", m)
 	}
 	events := slices.Sorted(maps.Keys(m.Hooks))
-	if want := []string{"Notification", "PermissionRequest", "PostToolUse", "PreToolUse", "SessionEnd", "SessionStart", "Stop", "StopFailure", "UserPromptSubmit"}; !slices.Equal(events, want) {
+	if want := []string{"MessageDisplay", "Notification", "PermissionRequest", "PostToolUse", "PreToolUse", "SessionEnd", "SessionStart", "Stop", "StopFailure", "UserPromptSubmit"}; !slices.Equal(events, want) {
 		t.Fatalf("events = %v, want %v", events, want)
 	}
 	bin := te.l.Bin

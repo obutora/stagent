@@ -233,6 +233,10 @@ func run(args []string, pio procIO) (code int) {
 	if err != nil {
 		return 0
 	}
+	keepDraft(l, harnessID, event, payload)
+	if event == eventMessageDisplay {
+		return 0
+	}
 	conn, err := daemonclient.Dial(l, dialTimeout)
 	if err != nil {
 		return 0

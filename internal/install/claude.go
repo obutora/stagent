@@ -12,8 +12,9 @@ import (
 // PreToolUse and PostToolUse run only for its question tool
 // (questionMatchers). SubagentStop tells that a background agent is done
 // (since #2097). StopFailure ends a turn an API error stopped, which sends
-// no Stop: a usage limit's among them (a limit stop, #2102).
-var claudeEvents = []string{"SessionStart", "SessionEnd", "UserPromptSubmit", "Stop", "StopFailure", "Notification", "PermissionRequest", "PreToolUse", "PostToolUse", "SubagentStop"}
+// no Stop: a usage limit's among them (a limit stop, #2102). MessageDisplay
+// brings the reply as it streams (package draft).
+var claudeEvents = []string{"SessionStart", "SessionEnd", "UserPromptSubmit", "Stop", "StopFailure", "Notification", "PermissionRequest", "PreToolUse", "PostToolUse", "SubagentStop", "MessageDisplay"}
 
 // claudeApprovalTimeoutSec (7 days) is the timeout of claude's
 // PermissionRequest hook: the daemon holds that hook until the prompt is

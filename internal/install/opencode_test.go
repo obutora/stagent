@@ -143,14 +143,25 @@ func stepHooks(steps []pluginStep) []string {
 // arrive while it runs.
 func runOpenCodePlugin(t *testing.T, argv []string, steps []pluginStep, burst bool) []hookCall {
 	t.Helper()
+	calls, _ := runOpenCodePluginIn(t, t.TempDir(), argv, steps, burst)
+	return calls
+}
+
+// runOpenCodePluginIn is runOpenCodePlugin in dir; it also returns the
+// state directory beside the stand-in's bin.
+func runOpenCodePluginIn(t *testing.T, dir string, argv []string, steps []pluginStep, burst bool) (_ []hookCall, state string) {
+	t.Helper()
 	node, err := exec.LookPath("node")
 	if err != nil || runtime.GOOS == "windows" {
 		t.Skip("node or sh not available")
 	}
-	dir := t.TempDir()
+	state = filepath.Join(dir, "state")
 	log := filepath.Join(dir, "calls.jsonl")
 	release := filepath.Join(dir, "release")
-	bin := filepath.Join(dir, "stagent")
+	bin := filepath.Join(dir, "bin", "stagent")
+	if err := os.MkdirAll(filepath.Dir(bin), 0o755); err != nil {
+		t.Fatal(err)
+	}
 	fake := "#!/bin/sh\n"
 	if burst {
 		// mkdir succeeds for the first call only.
@@ -229,7 +240,7 @@ cleanup = await plugin.setup(ctx);
 	}
 	b, err := os.ReadFile(log)
 	if os.IsNotExist(err) {
-		return nil
+		return nil, state
 	}
 	if err != nil {
 		t.Fatal(err)
@@ -245,7 +256,7 @@ cleanup = await plugin.setup(ctx);
 		}
 		calls = append(calls, hookCall{strings.Fields(c.Args), c.Payload})
 	}
-	return calls
+	return calls, state
 }
 
 // hookNames checks that each call is `stagent hook opencode <event>` with

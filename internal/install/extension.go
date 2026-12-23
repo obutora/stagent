@@ -77,6 +77,8 @@ func (x extension) source() string {
 	b.WriteString("import { spawn } from \"node:child_process\";\nimport fs from \"node:fs\";\nimport path from \"node:path\";\n\n")
 	b.WriteString(x.nested + "\n")
 	b.WriteString(extensionHelpers + "\n")
+	b.WriteString(extensionDraft + "\n")
+	b.WriteString("const HARNESS = \"" + x.id + "\";\n" + extensionReply + "\n")
 	if x.local != "" {
 		b.WriteString(x.local + "\n")
 	}
@@ -116,6 +118,17 @@ export default function (pi) {
   if (nested) return;
 `)
 	b.WriteString(x.handlers)
+	b.WriteString(`  // The reply as it streams.
+  pi.on("message_start", (event, ctx) => {
+    if (event?.message?.role === "assistant") replies += 1;
+  });
+  pi.on("message_update", (event, ctx) => {
+    if (!(` + x.skip + `)) keepReply(ctx, event?.message, false);
+  });
+  pi.on("message_end", (event, ctx) => {
+    if (!(` + x.skip + `)) keepReply(ctx, event?.message, true);
+  });
+`)
 	b.WriteString("}\n")
 	return b.String()
 }
@@ -153,6 +166,68 @@ function assistantText(messages: unknown): string | undefined {
     return text(out);
   }
   return undefined;
+}
+`
+
+// extensionDraft writes the reply being written where `stagent follow`
+// reads it (package draft: <state>/drafts/<harness>/<transcript's file
+// name>, {id, text, final}), at most every 150 ms and at once when it is
+// final. text is called only when it is written: it comes with every token.
+// Plain JavaScript, shared with OpenCode's plugin.
+const extensionDraft = `// The reply being written, for the chat view: a small file, replaced as the
+// text grows and removed by the hook of the next prompt.
+let draftNext;
+let draftTimer;
+let draftAt = 0;
+
+function flushDraft() {
+  clearTimeout(draftTimer);
+  draftTimer = undefined;
+  const d = draftNext;
+  draftNext = undefined;
+  if (!d) return;
+  draftAt = Date.now();
+  try {
+    const text = d.text();
+    if (!text) return;
+    fs.mkdirSync(path.dirname(d.file), { recursive: true, mode: 0o700 });
+    const tmp = d.file + ".tmp" + process.pid;
+    fs.writeFileSync(tmp, JSON.stringify({ id: d.id, text, final: d.final }), { mode: 0o600 });
+    fs.renameSync(tmp, d.file);
+  } catch {}
+}
+
+function keepDraft(bin, harness, transcript, id, text, final) {
+  const file = path.join(path.dirname(path.dirname(bin)), "state", "drafts", harness, path.basename(transcript));
+  draftNext = { file, id, text, final };
+  if (final) {
+    flushDraft();
+  } else if (!draftTimer) {
+    draftTimer = setTimeout(flushDraft, Math.max(0, draftAt + 150 - Date.now()));
+    draftTimer.unref?.();
+  }
+}
+`
+
+// extensionReply reads the reply out of the Pi family's message events; its
+// texts are joined as the transcript's reader joins them.
+const extensionReply = `let replies = 0;
+
+function replyText(message: any): string {
+  if (!Array.isArray(message?.content)) return "";
+  const texts: string[] = [];
+  for (const part of message.content) {
+    if (part?.type === "text" && typeof part.text === "string" && part.text.trim()) texts.push(part.text.trim());
+  }
+  return texts.join("\n\n");
+}
+
+function keepReply(ctx: any, message: any, final: boolean): void {
+  if (message?.role !== "assistant") return;
+  const bin = stagentBin();
+  remember(ctx);
+  if (!bin || !last.transcriptPath) return;
+  keepDraft(bin, HARNESS, last.transcriptPath, process.pid + "-" + replies, () => replyText(message), final);
 }
 `
 

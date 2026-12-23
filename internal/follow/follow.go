@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/obutora/stagent/internal/daemonclient"
+	"github.com/obutora/stagent/internal/draft"
 	"github.com/obutora/stagent/internal/harness"
 	"github.com/obutora/stagent/internal/ipc"
 	"github.com/obutora/stagent/internal/paths"
@@ -47,6 +48,7 @@ const (
 	framePage      = "page"
 	frameDetail    = "detail"
 	frameSubagents = "subagents"
+	frameDraft     = "draft"
 	frameError     = "error"
 )
 
@@ -184,6 +186,9 @@ func Main(args []string) int {
 	}
 	f := newFollower(os.Stdout, home, ptable.Take, loc, os.Getenv)
 	f.record = record
+	if layout, err := paths.Resolve(); err == nil {
+		f.drafts = layout.Drafts
+	}
 	if err := f.run(os.Stdin); err != nil {
 		fmt.Fprintln(os.Stderr, "stagent follow:", err)
 		return 1
@@ -240,7 +245,8 @@ type followed struct {
 	cursor             int64 // start of the oldest page sent
 	// subs reads the transcript and links the subagents of its rows (set
 	// while path is).
-	subs *transcript.Subagents
+	subs  *transcript.Subagents
+	draft drafting
 }
 
 // follower holds the state of one `stagent follow` run. Every method runs
@@ -252,6 +258,7 @@ type follower struct {
 	loc    *locator
 	getenv func(string) string // stagent's own environment
 	tr     *transcripts
+	drafts string // paths.Layout.Drafts; "" follows no reply being written
 	// record, set by `follow --session`, reads the daemon's record of the
 	// session: its ConversationID and TranscriptPath name the conversation
 	// the session's hooks reported (Pi's extension does), which the cwd
@@ -314,6 +321,8 @@ func (f *follower) run(in io.Reader) error {
 	defer scan.Stop()
 	tail := time.NewTicker(tailInterval)
 	defer tail.Stop()
+	drafts := time.NewTicker(draftInterval)
+	defer drafts.Stop()
 	for {
 		var err error
 		select {
@@ -326,6 +335,8 @@ func (f *follower) run(in io.Reader) error {
 			err = f.scan()
 		case <-tail.C:
 			err = f.tail()
+		case <-drafts.C:
+			err = f.lookDraft()
 		}
 		if err != nil {
 			return err
@@ -634,6 +645,11 @@ func (f *follower) follow(a *agent) error {
 	if next.key == f.cur.key && next.path == f.cur.path {
 		return nil
 	}
+	if f.cur.draft.sent != "" {
+		if err := f.out.Encode(draftFrame{T: frameDraft, Key: f.cur.key, Reset: true}); err != nil {
+			return err
+		}
+	}
 	f.cur = next
 	if next.path == "" {
 		return nil
@@ -645,7 +661,11 @@ func (f *follower) follow(a *agent) error {
 		return f.sendError("read transcript: " + err.Error())
 	}
 	f.cur.offset, f.cur.cursor, f.cur.subs = page.End, page.Cursor, subs
-	return f.out.Encode(messagesFrame{
+	if f.drafts != "" {
+		f.cur.draft.path = draft.Path(f.drafts, next.harness, next.path)
+		f.cur.draft.recorded(sincePrompt(page.Messages), time.Now())
+	}
+	if err := f.out.Encode(messagesFrame{
 		T:        frameMessages,
 		Key:      next.key,
 		Path:     next.path,
@@ -653,10 +673,14 @@ func (f *follower) follow(a *agent) error {
 		Reset:    true,
 		Messages: nonNil(page.Messages),
 		Cursor:   page.Cursor,
-	})
+	}); err != nil {
+		return err
+	}
+	return f.sendDraft()
 }
 
-// tail sends the records appended to the followed transcript.
+// tail sends the records appended to the followed transcript and the reply
+// being written after them.
 func (f *follower) tail() error {
 	if f.cur.path == "" {
 		return nil
@@ -667,6 +691,8 @@ func (f *follower) tail() error {
 	}
 	f.cur.offset = off
 	if len(msgs) > 0 {
+		f.cur.draft.recorded(msgs, time.Now())
+		f.cur.draft.sent = "" // the app drops it with the frame
 		if err := f.out.Encode(messagesFrame{
 			T:        frameMessages,
 			Key:      f.cur.key,
@@ -677,6 +703,9 @@ func (f *follower) tail() error {
 		}); err != nil {
 			return err
 		}
+	}
+	if err := f.sendDraft(); err != nil {
+		return err
 	}
 	return f.sendSubagents()
 }

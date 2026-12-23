@@ -102,12 +102,16 @@ func openCodePluginSource(bin string) string {
 //     the PC, or the turn stopped) → StopCancelled, as Grok Build's: the
 //     user cut the turn short, no turn-complete notification;
 //   - location.shutdown (the server stops) → SessionEnd.
+//
+// The texts of the reply being written (session.text.delta, one text per
+// ordinal) go to its draft (extensionDraft), not through a hook.
 const openCodePlugin = extensionMarker + `
 // SSH Term Agent Mode: reports OpenCode session events to the local stagent daemon.
 // Removed by ` + "`stagent uninstall --level unhook`" + ` (or ` + "`stagent integrate --remove opencode`" + `).
 
 import { spawn } from "node:child_process";
 import fs from "node:fs";
+import path from "node:path";
 
 const BIN = @BIN@;
 
@@ -123,6 +127,7 @@ function text(v, max = 2000) {
   return v.length > max ? v.slice(0, max) : v;
 }
 
+` + extensionDraft + `
 // The hooks run one at a time, in the order of the events.
 const queue = [];
 let running = false;
@@ -200,6 +205,18 @@ export default {
     if (!fs.existsSync(BIN) || !ownServer(process.argv.slice(2))) return;
     const prompts = new Map();
     const answers = new Map();
+    // The message each session is writing: its id and its texts by ordinal.
+    const replies = new Map();
+    const reply = (d, change, final) => {
+      if (!/^ses_[A-Za-z0-9]+$/.test(d.sessionID) || !d.assistantMessageID) return;
+      let r = replies.get(d.sessionID);
+      if (r?.id !== d.assistantMessageID) {
+        r = { id: d.assistantMessageID, texts: new Map() };
+        replies.set(d.sessionID, r);
+      }
+      r.texts.set(d.ordinal, change(r.texts.get(d.ordinal) || ""));
+      keepDraft(BIN, "opencode", d.sessionID + ".jsonl", r.id, () => [...r.texts.values()].join("\n\n"), final);
+    };
     const tools = new Map();
     const forms = new Map();
     const controller = new AbortController();
@@ -245,8 +262,12 @@ export default {
                 send("PreToolUse", d.form.sessionID, { tool_name: "question", tool_input: { questions: questions(d.form.fields) } });
               }
               break;
+            case "session.text.delta":
+              if (typeof d.delta === "string") reply(d, (t) => t + d.delta, false);
+              break;
             case "session.text.ended":
               answers.set(sid, text(d.text));
+              if (typeof d.text === "string") reply(d, () => d.text, true);
               break;
             case "session.step.ended":
             case "session.step.failed":
@@ -258,6 +279,7 @@ export default {
             case "session.execution.interrupted":
               send(e.type === "session.execution.interrupted" ? "StopCancelled" : "Stop", sid, { last_assistant_message: answers.get(sid) });
               answers.delete(sid);
+              replies.delete(sid);
               sync(sid);
               break;
             case "location.shutdown":

@@ -3,6 +3,18 @@
 Each release's section is its GitHub release notes (`scripts/release.sh`
 publishes it with the binaries).
 
+## 0.36.0
+
+### Added
+
+- The reply being written: `stagent follow` sends a `draft` frame with the
+  text of the agent's reply while it streams, for Claude Code, omp, Pi,
+  Qwen Code and OpenCode. It needs their hooks or extension of this
+  version: run `stagent integrate --apply` again (`doctor` reports them
+  `outdated`) and restart the running agents. Codex, Copilot CLI, Grok
+  Build and Antigravity CLI offer no such hook; their messages show once
+  complete, as before.
+
 ## 0.35.0
 
 ### Added

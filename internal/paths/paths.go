@@ -68,6 +68,7 @@ type Layout struct {
 	Resumes       string // <StateDir>/resumes.json — the limit stops and booked resumes (リセットで続ける) of live sessions; only the daemon writes it
 	RelayOut      string // <StateDir>/relay-out — relay.prepare's packages (relay source)
 	RelayIn       string // <StateDir>/relay — received packages and relay documents (relay target)
+	Drafts        string // <StateDir>/drafts — the replies being written (package draft); the hooks and extensions write them
 	UsageIndex    string // <StateDir>/usage-index.json — the usage counted from the transcripts; only the daemon writes it
 	// UsageLimits holds the last value of every limit window (上限の枠),
 	// per account; only the daemon writes it: <StateDir>/usage-limits.json
@@ -148,6 +149,7 @@ func resolve(home string, isolated bool) (*Layout, error) {
 	l.Resumes = filepath.Join(l.StateDir, "resumes.json")
 	l.RelayOut = filepath.Join(l.StateDir, "relay-out")
 	l.RelayIn = filepath.Join(l.StateDir, "relay")
+	l.Drafts = filepath.Join(l.StateDir, "drafts")
 	l.UsageIndex = filepath.Join(l.StateDir, "usage-index.json")
 	l.UsageLimits = filepath.Join(l.StateDir, "usage-limits.json")
 	l.UsageAlerts = filepath.Join(l.StateDir, "usage-alerts.json")

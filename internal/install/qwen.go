@@ -28,13 +28,14 @@ import (
 // runs a command in cmd unless the hook names its shell: ours names
 // powershell. PreToolUse and PostToolUse run for every tool: the daemon
 // tells the idle_prompt Qwen Code sends before each tool call by the
-// PreToolUse that comes with it.
+// PreToolUse that comes with it. MessageDisplay brings the reply as it
+// streams (package draft); Qwen Code does not wait for that one.
 
-var qwenEvents = []string{"SessionStart", "SessionEnd", "UserPromptSubmit", "Stop", "StopFailure", "Notification", "PermissionRequest", "PreToolUse", "PostToolUse"}
+var qwenEvents = []string{"SessionStart", "SessionEnd", "UserPromptSubmit", "Stop", "StopFailure", "Notification", "PermissionRequest", "PreToolUse", "PostToolUse", "MessageDisplay"}
 
 // qwenExtensionVersion is the manifest's version, which Qwen Code requires;
 // it changes with what the extension does, not with stagent's version.
-const qwenExtensionVersion = "1.0.0"
+const qwenExtensionVersion = "1.1.0"
 
 type qwenIntegration struct{}
 
