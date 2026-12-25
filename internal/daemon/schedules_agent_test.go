@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -201,14 +202,15 @@ func TestAgentScheduleRunRecordsTheOutcome(t *testing.T) {
 		t.Errorf("started run %+v", run)
 	}
 
-	b, _ := json.Marshal(map[string]any{"result": "denied", "denials": 2, "conversation_id": "b0d56a6d", "summary": "書けませんでした"})
+	summary := strings.Repeat("a", wire.ScheduleSummaryMax)
+	b, _ := json.Marshal(map[string]any{"result": "denied", "denials": 2, "conversation_id": "b0d56a6d", "summary": summary + "past the most a record keeps"})
 	if err := os.WriteFile(result, b, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	h := e.holderOf(sp)
 	h.Notify(wire.MethodHolderEnded, wire.ClosedParams{ID: sp.flag("id"), ExitCode: 0})
 	run := e.awaitRun(id, func(r wire.ScheduleRun) bool { return r.Result != wire.RunRunning })
-	if run.Result != wire.RunDenied || run.Denials != 2 || run.ConversationID != "b0d56a6d" || run.Summary != "書けませんでした" ||
+	if run.Result != wire.RunDenied || run.Denials != 2 || run.ConversationID != "b0d56a6d" || run.Summary != summary ||
 		run.Harness != wire.HarnessClaude || run.ExitCode == nil || *run.ExitCode != 0 || run.Unjudged {
 		t.Errorf("ended run %+v", run)
 	}

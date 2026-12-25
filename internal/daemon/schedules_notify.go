@@ -55,6 +55,10 @@ func runBody(lang, harness string, r wire.ScheduleRun, fixed bool) string {
 
 // notifyRunLocked follows r, the last run of a time of s.
 func (d *Daemon) notifyRunLocked(s *wire.Schedule, r wire.ScheduleRun) {
+	if s.Kind == wire.ScheduleKindSuggest {
+		d.notifySuggestionsLocked(s, r)
+		return
+	}
 	problem := runProblem(r)
 	fixed := !problem && s.ProblemSent
 	var send bool
@@ -100,6 +104,11 @@ func (d *Daemon) notifyAutoStoppedLocked(s *wire.Schedule) {
 // and nobody is present at the run's session (sessionID, "" for none).
 func (d *Daemon) notifyScheduleLocked(s *wire.Schedule, n wire.NotificationData, sessionID string) {
 	n.Title, n.Reason, n.ScheduleID = s.Name, reasonSchedule, s.ID
+	d.notifyOfRunLocked(n, sessionID)
+}
+
+// notifyOfRunLocked is notifyScheduleLocked's emit and push of n.
+func (d *Daemon) notifyOfRunLocked(n wire.NotificationData, sessionID string) {
 	d.emitLocked("", wire.EventNotification, n)
 	cfg := d.eff.Notify
 	if !notify.Enabled(cfg) || !notify.Wants(cfg, n) || d.appForegroundLocked() {

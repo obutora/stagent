@@ -59,6 +59,8 @@ func TestNextTimes(t *testing.T) {
 		{"weekdays skip the weekend", wire.ScheduleWhen{Every: wire.EveryWeekdays, Time: "09:00"}, []time.Time{jst(20, 9, 0), jst(21, 9, 0), jst(22, 9, 0)}},
 		{"weekly", wire.ScheduleWhen{Every: wire.EveryWeekly, Time: "09:00", Days: []int{0, 3}}, []time.Time{jst(21, 9, 0), jst(25, 9, 0), jst(28, 9, 0)}},
 		{"every 6 hours", wire.ScheduleWhen{Every: wire.EveryHours, Hours: 6, Minute: 15}, []time.Time{jst(19, 18, 15), jst(20, 0, 15), jst(20, 6, 15)}},
+		{"several times a day", wire.ScheduleWhen{Every: wire.EveryTimes, Times: []string{"18:30", "09:00"}}, []time.Time{jst(19, 18, 30), jst(20, 9, 0), jst(20, 18, 30)}},
+		{"several times on some days", wire.ScheduleWhen{Every: wire.EveryTimes, Times: []string{"09:00", "12:15"}, Days: []int{1, 3}}, []time.Time{jst(21, 9, 0), jst(21, 12, 15), jst(26, 9, 0)}},
 		{"every 5 hours restarts at midnight", wire.ScheduleWhen{Every: wire.EveryHours, Hours: 5}, []time.Time{jst(19, 15, 0), jst(19, 20, 0), jst(20, 0, 0)}},
 	} {
 		got := NextN(c.when, tokyo, after, 3)
@@ -86,15 +88,18 @@ func TestValidate(t *testing.T) {
 		t.Fatalf("valid schedule: %v", err)
 	}
 	for name, mod := range map[string]func(*wire.Schedule){
-		"no name":        func(s *wire.Schedule) { s.Name = " " },
-		"agent kind":     func(s *wire.Schedule) { s.Kind = "agent" },
-		"no command":     func(s *wire.Schedule) { s.Command = "" },
-		"relative cwd":   func(s *wire.Schedule) { s.Cwd = "proj" },
-		"no tz":          func(s *wire.Schedule) { s.TZ = "" },
-		"Local tz":       func(s *wire.Schedule) { s.TZ = "Local" },
-		"unknown tz":     func(s *wire.Schedule) { s.TZ = "Mars/Base" },
-		"bad time":       func(s *wire.Schedule) { s.When.Time = "24:00" },
-		"unknown every":  func(s *wire.Schedule) { s.When.Every = "monthly" },
+		"no name":       func(s *wire.Schedule) { s.Name = " " },
+		"agent kind":    func(s *wire.Schedule) { s.Kind = "agent" },
+		"no command":    func(s *wire.Schedule) { s.Command = "" },
+		"relative cwd":  func(s *wire.Schedule) { s.Cwd = "proj" },
+		"no tz":         func(s *wire.Schedule) { s.TZ = "" },
+		"Local tz":      func(s *wire.Schedule) { s.TZ = "Local" },
+		"unknown tz":    func(s *wire.Schedule) { s.TZ = "Mars/Base" },
+		"bad time":      func(s *wire.Schedule) { s.When.Time = "24:00" },
+		"unknown every": func(s *wire.Schedule) { s.When.Every = "monthly" },
+		"suggestions' times": func(s *wire.Schedule) {
+			s.When = wire.ScheduleWhen{Every: wire.EveryTimes, Times: []string{"09:00"}}
+		},
 		"weekly no days": func(s *wire.Schedule) { s.When = wire.ScheduleWhen{Every: wire.EveryWeekly, Time: "09:00"} },
 		"weekly bad day": func(s *wire.Schedule) {
 			s.When = wire.ScheduleWhen{Every: wire.EveryWeekly, Time: "09:00", Days: []int{7}}

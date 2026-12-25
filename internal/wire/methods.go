@@ -78,6 +78,10 @@ var DaemonMethods = map[string]bool{
 	MethodScheduleUpdate: true, MethodScheduleRemove: true, MethodSchedulePause: true, MethodScheduleResume: true,
 	MethodScheduleRunNow:      true,
 	MethodScheduleOutput:      true,
+	MethodSuggestionGet:       true,
+	MethodSuggestionConfigure: true,
+	MethodSuggestionRunNow:    true,
+	MethodSuggestionDismiss:   true,
 	MethodUsageGet:            true,
 	MethodStoppedRemove:       true,
 	MethodSessionSetNickname:  true,
@@ -182,8 +186,12 @@ type WatchResult struct {
 	// elsewhere), oldest first; delegation.changed follows the changes.
 	// Older stagent versions omit it.
 	Delegations []Delegation `json:"delegations"`
-	Seq         int64        `json:"seq"` // latest seq at subscription time
-	Missed      []Event      `json:"missed"`
+	// Suggestions: the suggestions and their settings (where schedules are
+	// served; omitted elsewhere); suggestion.changed follows the changes.
+	// Older stagent versions omit it.
+	Suggestions *SuggestionState `json:"suggestions,omitempty"`
+	Seq         int64            `json:"seq"` // latest seq at subscription time
+	Missed      []Event          `json:"missed"`
 	// Truncated: events between Since and Missed[0] were dropped by retention.
 	Truncated bool `json:"truncated"`
 }

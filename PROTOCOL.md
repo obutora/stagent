@@ -68,10 +68,12 @@ the methods that change tasks
 (`task.register`, `task.progress`, `task.forget`, `task.setup`,
 `task.await_setup`) and those that change
 schedules (`schedule.create`, `schedule.update`, `schedule.remove`,
-`schedule.pause`, `schedule.resume`, `schedule.run_now`) and
+`schedule.pause`, `schedule.resume`, `schedule.run_now`) or suggestions
+(`suggestion.configure`, `suggestion.run_now`, `suggestion.dismiss`,
+since 0.38.0) and
 `delegation.answer` and `delegation.dispose` (since 0.31.0), and serves the rest (`hook.event`,
 `holder.*`, reads, `task.list`, `schedule.list`, `schedule.runs`,
-`schedule.preview`, `schedule.output`, `delegation.get`,
+`schedule.preview`, `schedule.output`, `suggestion.get`, `delegation.get`,
 `delegation.list`). `delegation.open` is the one method it serves only to
 such a connection, from an agent running in a stagent session (ADR 0030,
 see "Delegation requests"). The daemon decides
@@ -127,7 +129,7 @@ created its stdin pipe — the app — ends.
 - Apart from `host_id` (below), a key missing from an answer is read as
   its default, never as a sign of an older host. A method an older host
   answers `unknown_method` (`host_screen.*`, `usage.get`,
-  `session.set_nickname`, `session.resume_at`, `session.end_later`, `session.set_muted`, `session.set_groups`, `privacy.status`) is shown as needing the stagent update only as
+  `session.set_nickname`, `session.resume_at`, `session.end_later`, `session.set_muted`, `session.set_groups`, `suggestion.*`, `privacy.status`) is shown as needing the stagent update only as
   a safety net: such a host is older than the pin and is updated as a
   whole anyway.
 - `protocol` stays 1. Raising it would make every app already released
@@ -296,7 +298,10 @@ since 0.11.0) announces the host screen's `ios` kind below: its `list`
 section and `start` of a simulator. `schedules` (Linux and macOS, since
 0.17.0) announces the `schedule.*` methods (see "Schedules"); a stagent
 before it answers them `unknown_method`, and on any other OS the daemon
-answers them `unsupported`. `worktrees` (every OS, since 0.18.0)
+answers them `unsupported`. Where it is announced, stagent 0.38.0 and
+later also serve the `suggestion.*` methods (see "Suggestions"): there is
+no capability of their own, `watch` without `suggestions` tells an older
+one. `worktrees` (every OS, since 0.18.0)
 announces the `worktree.*` methods (see "Worktrees"); a stagent before it
 answers them `unknown_method`. `stopped_agents` (Linux and macOS, since
 0.21.0) announces the stopped agents: `watch`'s `stopped`,
@@ -2730,7 +2735,7 @@ max 1 MiB.
 
 | method | params | result |
 |---|---|---|
-| `watch` | `{since}` | `{sessions[], approvals[], unwrapped[], tasks[], stopped[], stopped_shells[], delegations[], seq, missed[], truncated}` then `event` / `session.updated` / `session.removed` / `unwrapped.updated` / `task.updated` / `task.removed` / `stopped.updated` / `delegation.changed` notifications |
+| `watch` | `{since}` | `{sessions[], approvals[], unwrapped[], tasks[], stopped[], stopped_shells[], delegations[], suggestions?, seq, missed[], truncated}` then `event` / `session.updated` / `session.removed` / `unwrapped.updated` / `task.updated` / `task.removed` / `stopped.updated` / `delegation.changed` / `suggestion.changed` notifications |
 | `sessions.list` | – | `{sessions[]}` |
 | `conversations.list` | `{harness?[], limit?}` | `{conversations[]}` |
 | `transcript.get` | `{session_id? \| harness+conversation_id? \| path?, limit?, before?}` | `{path, harness, messages[], cursor}`; a `path`, and the `transcript_path` a session's hooks reported, are read only in a harness's transcript directory (a session's: its harness's). A `path` elsewhere: `bad_request`; a session's elsewhere: its conversation id is looked up instead, else `not_found` |
@@ -2759,6 +2764,10 @@ max 1 MiB.
 | `schedule.pause` / `schedule.resume` | `{id}` | `ScheduleEntry`; refused to a coding agent's process tree |
 | `schedule.run_now` | `{id}` | the run started (`trigger: now`); `busy` while the previous run runs; refused to a coding agent's process tree |
 | `schedule.output` | `{id, run_id, session_id?, before?, max_bytes?}` | `{data, start, end, first, gone?}` — a page of a try's output (`session_id`; omitted: the newest try) from the disk, as `session.scrollback`; `gone: true` once it is no longer kept |
+| `suggestion.get` | – | `SuggestionState`, without the suggestions the user has acted on since (since 0.38.0, see "Suggestions") |
+| `suggestion.configure` | `{settings}` | `SuggestionState`; refused to a coding agent's process tree |
+| `suggestion.run_now` | – | `SuggestionState`, its `last_run` running; `bad_request` while suggestions are off, `busy` while a run runs; refused to a coding agent's process tree |
+| `suggestion.dismiss` | `{id}` | `SuggestionState` without the suggestion; `not_found` for an unknown one; refused to a coding agent's process tree |
 | `usage.get` | `{tz?, from?, to?, refresh_limits?, refresh_harness?, daily?}` | `{scanning, scanned_at?, counted[], days[], sessions[], limits[], conversations[], daily[]?}` — the tokens the agents spent on this host, by calendar day of `tz` (since 0.19.0, #1557; see "Usage"), and the limit windows measured (`limits`, since 0.19.0, #1559; see "Limit windows"). `refresh_limits: true` (since 0.19.0, #1563): the usage screen was opened, call the private API if allowed (see "Private API") |
 | `stopped.remove` | `{id}` | `{}` — the stopped agent (or, since 0.32.0, stopped shell) taken off the list (nothing when it is not listed; since 0.21.0, see "Stopped agents"); refused to a coding agent's process tree |
 | `relay.record` | `{relay_id, role, local, peer}` | `{}` — records one end of a relay's trace (since 0.26.0, see "Relay"); refused to a coding agent's process tree |
@@ -3888,6 +3897,71 @@ session). On ntfy its sequence ID is `schedule_<schedule id>`, and on
 Discord and Telegram it replaces the schedule's previous message, so the
 newest stands for the schedule; nothing clears it.
 
+#### Suggestions
+
+Since 0.38.0. At the times the user chose, a coding agent of the host
+reads the first and the last exchange of the user's recent conversations
+and says what to do next. Off until the app sets them up; Linux and macOS
+only, as schedules (capability `schedules`; elsewhere `unsupported`).
+Nothing is sent to a conversation: the app offers a suggestion's `prompt`
+in the conversation's input, and the user sends it.
+
+`SuggestionSettings`:
+
+| member | |
+|---|---|
+| `enabled` | off keeps the other members and removes the suggestions there are |
+| `harness` | the agent that makes them: `claude`, `codex` or `omp` |
+| `times` | `["HH:MM", …]`, 1 … 12 times of the day |
+| `days?` | the weekdays, 0 (Sunday) … 6; none: every day |
+| `tz` | the IANA time zone of `times` |
+| `lang?` | the language they are written in: `en`, `ja`, `ko`, `zh`, `zh_Hant` (or `zh-Hant`) or `vi`; another one or none: English |
+| `notify` | notify when there are new ones |
+
+`SuggestionState` (what every `suggestion.*` method answers, `watch` as
+`suggestions` and **`suggestion.changed`** when any of it changes):
+
+| member | |
+|---|---|
+| `settings?` | absent until `suggestion.configure` |
+| `next_at?`, `next_offset?` | when they are made next (unix ms), and the UTC offset in seconds of `tz` then; absent while off |
+| `tz_offset` | that offset now |
+| `last_run?` | the newest run, a `ScheduleRun` (see "Schedules"; without `summary`) |
+| `retry_at?` | when a run that failed is tried again |
+| `made_at?` | when the suggestions were made; absent: never |
+| `suggestions[]` | the most important first, at most 5 |
+
+`Suggestion`: `{id, title, reason?, prompt, harness, conversation_id,
+conversation_title?, cwd, path, live_session_id?}` — the conversation as
+`conversations.list` has it; `live_session_id` is the live session that
+carries it.
+
+**A run** is one of a schedule the daemon keeps for itself (kind
+`suggest` in `schedules.json`): missed times, overlaps and records are as
+for the others, with a time limit of 10 minutes and one retry after 5.
+`schedule.*` neither lists nor takes it, and its conversations are not in
+`conversations.list`. It looks at the conversations written to in the
+last 7 days, the newest 20 as far as they fit in 40 KiB, but not those an
+agent works in now, nor those whose suggestion was dismissed with nothing
+written by the user since. The first and the last exchange of each (a
+command the agent did not work on, like `/exit`, is none) go, cut to size,
+into
+`<root>/state/suggest/conversations.md` (0600, removed once the run
+ended): not into the command line, which the host's other users can see.
+The agent runs in that directory with the permission `read` and answers
+JSON; a reply without it fails the run. With no conversation to look at
+no agent is started and the run succeeds with no suggestions.
+
+A run's suggestions replace the ones before, but for the conversations the
+user went on with or dismissed while it ran; a failed run leaves them. One
+goes by itself once the user wrote in its conversation or its agent went
+to work, or the conversation is gone, and with `suggestion.dismiss`.
+
+**Notifications** (reason `suggestion`), while `settings.notify`: a run
+that made some ("3 to look at": how many, never what they say), and the
+first in a row that failed. There is no `notify.reasons` member for them.
+On ntfy and the chats the newest replaces the one before.
+
 #### Usage
 
 (Since 0.19.0, #1557.) The daemon counts the tokens the coding agents
@@ -4397,7 +4471,8 @@ notification (reason `usage_limit`, since 0.19.0, #1562) links
 `u=<harness>` instead of `s` (`sshtermx://open?h=…&u=claude`: the host's
 usage screen), a digest folding one an empty `u=`. A delegation request's
 push (reason `delegation`, since 0.31.0) links `dl=<delegation id>`
-instead of `s`.
+instead of `s`, one about suggestions (reason `suggestion`, since 0.38.0)
+`sg=1`.
 
 The fragment is `h=<host_id>&s=<session id>` (form-encoded, `h` first);
 it never reaches the open page's server, but the message — link included —
@@ -4646,6 +4721,7 @@ not the URL), `stagent doctor`, the logs or `state/chat-messages.json`.
 | `task.updated` | `Task` (full object, added or changed; replaces the previous one) |
 | `task.removed` | `{id, kept_branch?}` — `kept_branch`: the branch `task.remove` kept (see "Removing a task") |
 | `schedule.changed` | `{id, entry?}` — `entry`: the `ScheduleEntry` now, omitted when the schedule was removed (see "Schedules") |
+| `suggestion.changed` | `SuggestionState` — the settings, the newest run or the suggestions changed (replaces the previous one; since 0.38.0, see "Suggestions") |
 | `usage.changed` | `{scanning, scanned_at?}` — new usage was counted, the first scan finished, or a limit window changed (since 0.19.0, #1559); at most once per 30 s (since 0.19.0, #1557; see "Usage", "Limit windows") |
 | `host_screen.frame` | `{seq, data, width, height}` (see "Host screen") |
 | `host_screen.state` | `{state: "live"\|"gone", title?, url?}` (see "Host screen") |
@@ -4909,7 +4985,7 @@ started as another program (a kept shell): `harness` is that agent,
 | `session_started` | `{harness, command[], cwd, mode}` |
 | `session_ended` | `{exit_code, hung_up?}` — `hung_up`: a client ended it with `session.signal hangup`, or (Windows) the console of a passthrough session closed |
 | `state_changed` | `{from, to, source}` |
-| `notification` | `{title, body, level (info\|warn\|error), reason, count?, question?, session_id?, schedule_id?, run_id?, harness?, window?, resets_at?, delegation_id?}` — reason `waiting_input\|needs_approval\|turn_complete\|exited\|terminal\|test\|digest\|schedule\|usage_limit\|resume\|delegation`; `delegation_id` (since 0.31.0) names the delegation request a `delegation` one (pushed only, never an event) is about; `question` (since 0.20.0, #1548) is true on a `waiting_input` one about a question the agent asked, whose `body` is then the first question (see "Questions"); `session_id` names the session it is about (absent for a digest, `notify.test`, a schedule's, a limit window's and approvals of no session); `schedule_id` and `run_id` name the run of the schedule a `schedule` one is about (`run_id` absent when it is about the schedule: stopped after failures); `harness`, `window` and `resets_at` the limit window a `usage_limit` one is about (since 0.19.0, #1562; see "Limit windows"; level `error` is new with it: 100% of a window — a digest takes the most serious level of what it folds); the generic webhook posts this object with `click_url?` added (see "Click link"; absent without `notify.click_page`) |
+| `notification` | `{title, body, level (info\|warn\|error), reason, count?, question?, session_id?, schedule_id?, run_id?, harness?, window?, resets_at?, delegation_id?}` — reason `waiting_input\|needs_approval\|turn_complete\|exited\|terminal\|test\|digest\|schedule\|usage_limit\|resume\|delegation\|suggestion`; `delegation_id` (since 0.31.0) names the delegation request a `delegation` one (pushed only, never an event) is about; `question` (since 0.20.0, #1548) is true on a `waiting_input` one about a question the agent asked, whose `body` is then the first question (see "Questions"); `session_id` names the session it is about (absent for a digest, `notify.test`, a schedule's, a limit window's and approvals of no session); `schedule_id` and `run_id` name the run of the schedule a `schedule` one is about (`run_id` absent when it is about the schedule: stopped after failures); `harness`, `window` and `resets_at` the limit window a `usage_limit` one is about (since 0.19.0, #1562; see "Limit windows"; level `error` is new with it: 100% of a window — a digest takes the most serious level of what it folds); the generic webhook posts this object with `click_url?` added (see "Click link"; absent without `notify.click_page`) |
 | `approval_requested` | `Approval` |
 | `approval_resolved` | `{request_id, by: "cancelled"}` |
 

@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/obutora/stagent/internal/harness"
+	"github.com/obutora/stagent/internal/task"
 	"github.com/obutora/stagent/internal/transcript"
 	"github.com/obutora/stagent/internal/wire"
 )
@@ -19,19 +20,18 @@ func (d *Daemon) conversations(p wire.ConversationsListParams) (wire.Conversatio
 			return wire.ConversationsListResult{}, wire.Errorf(wire.ErrBadRequest, "unknown harness %q", h)
 		}
 	}
-	list, err := d.index.List(p.Harness, p.Limit)
+	// Those that made suggestions are not the user's (claude's and codex's
+	// are left out as every non-interactive run's; omp's look like any).
+	list, err := d.index.List(p.Harness, p.Limit, d.layout.SuggestDir, task.CanonicalPath(d.layout.SuggestDir))
 	if err != nil {
 		return wire.ConversationsListResult{}, err
 	}
 	d.mu.Lock()
-	live := map[[2]string]string{}
-	for _, s := range d.sessions {
-		if !s.ended && s.s.ConversationID != "" {
-			live[[2]string{s.s.Harness, s.s.ConversationID}] = s.s.ID
-		}
-	}
+	live := d.liveConversationsLocked()
 	for i := range list {
-		list[i].LiveSessionID = live[[2]string{list[i].Harness, list[i].ID}]
+		if s := live[conversationKey{list[i].Harness, list[i].ID}]; s != nil {
+			list[i].LiveSessionID = s.s.ID
+		}
 		list[i].Relay = d.relayOfConversationLocked(list[i].Harness, list[i].ID)
 	}
 	d.mu.Unlock()
@@ -39,6 +39,21 @@ func (d *Daemon) conversations(p wire.ConversationsListParams) (wire.Conversatio
 		list = []wire.Conversation{}
 	}
 	return wire.ConversationsListResult{Conversations: list}, nil
+}
+
+// conversationKey names a conversation: its harness and id.
+type conversationKey struct{ harness, id string }
+
+// liveConversationsLocked are the live sessions by the conversation each
+// runs.
+func (d *Daemon) liveConversationsLocked() map[conversationKey]*session {
+	live := map[conversationKey]*session{}
+	for _, s := range d.sessions {
+		if !s.ended && s.s.ConversationID != "" {
+			live[conversationKey{s.s.Harness, s.s.ConversationID}] = s
+		}
+	}
+	return live
 }
 
 // resolveTranscript finds the file and harness a transcript request names:

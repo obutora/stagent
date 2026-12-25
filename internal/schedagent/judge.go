@@ -11,6 +11,10 @@ import (
 	"github.com/obutora/stagent/internal/wire"
 )
 
+// ReplyMax bounds Outcome.Summary (bytes); a run's record keeps
+// wire.ScheduleSummaryMax of it.
+const ReplyMax = 64 << 10
+
 // Outcome is how an agent run went, as the wrapper judged it from the
 // agent's JSON output and exit code. The wrapper leaves it in the file
 // the daemon names (--result); the daemon records it on the run.
@@ -19,7 +23,8 @@ type Outcome struct {
 	Result         string `json:"result"`
 	Denials        int    `json:"denials,omitempty"`
 	ConversationID string `json:"conversation_id,omitempty"`
-	Summary        string `json:"summary,omitempty"`
+	// Summary is the agent's last reply (at most ReplyMax bytes).
+	Summary string `json:"summary,omitempty"`
 	// Unjudged: the output was not the agent's JSON; Result is the exit
 	// code's alone.
 	Unjudged bool `json:"unjudged,omitempty"`
@@ -87,7 +92,7 @@ func (r *reader) line(b []byte) {
 
 // outcome judges the run that exited with exitCode.
 func (r *reader) outcome(exitCode int) Outcome {
-	o := Outcome{Denials: r.denials, ConversationID: r.conv, Summary: clip(r.summary, wire.ScheduleSummaryMax)}
+	o := Outcome{Denials: r.denials, ConversationID: r.conv, Summary: Clip(r.summary, ReplyMax)}
 	if r.harness == wire.HarnessCodex && !r.turnCompleted && r.codexError != "" {
 		r.failed = true
 		if r.errMsg == "" {
@@ -117,8 +122,8 @@ func str(ev map[string]json.RawMessage, key string) string {
 	return s
 }
 
-// clip cuts s to at most n bytes of whole runes.
-func clip(s string, n int) string {
+// Clip cuts s to at most n bytes of whole runes.
+func Clip(s string, n int) string {
 	if len(s) <= n {
 		return s
 	}
@@ -262,7 +267,7 @@ func (r *reader) codexItem(it codexItem) {
 		r.say("%s", it.Text)
 	case "command_execution":
 		if out := strings.TrimRight(it.AggregatedOutput, "\n"); out != "" {
-			r.say("%s", clip(out, 4<<10))
+			r.say("%s", Clip(out, 4<<10))
 		}
 		switch {
 		case refused:

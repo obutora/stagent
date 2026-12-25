@@ -3,6 +3,15 @@
 Each release's section is its GitHub release notes (`scripts/release.sh`
 publishes it with the binaries).
 
+## 0.38.0
+
+### Added
+
+- Suggestions (`suggestion.*`, Linux and macOS): at the times you choose,
+  an agent of the host (claude, codex or omp, reading only) reads the first
+  and the last exchange of your conversations of the last 7 days and says
+  what to do next. Off until you set them up in the app.
+
 ## 0.37.0
 
 ### Added

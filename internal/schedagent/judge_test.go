@@ -187,10 +187,9 @@ func TestUnreadableOutput(t *testing.T) {
 	}
 }
 
-// The summary is the last reply, at most ScheduleSummaryMax bytes of whole
-// runes.
+// The summary is the last reply, at most ReplyMax bytes of whole runes.
 func TestSummaryIsBounded(t *testing.T) {
-	const most = wire.ScheduleSummaryMax
+	const most = 64 << 10
 	long := strings.Repeat("あ", most) // 3 bytes each
 	out := `{"type":"result","subtype":"success","is_error":false,"result":"` + long + `","session_id":"s"}` + "\n"
 	o, _ := judge(wire.HarnessClaude, out, 0)

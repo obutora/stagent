@@ -334,7 +334,8 @@ type NotificationData struct {
 	// Reason: "waiting_input" | "needs_approval" | "turn_complete" |
 	// "exited" | "terminal" (OSC/BEL from the program) | "test" | "digest" |
 	// "schedule" (a run of a schedule: ScheduleID, RunID) | "usage_limit"
-	// (a limit window: Harness, Window, ResetsAt).
+	// (a limit window: Harness, Window, ResetsAt) | "suggestion"
+	// (ReasonSuggestion).
 	Reason string `json:"reason"`
 	// Count > 1 for a digest folding several notifications together.
 	Count int `json:"count,omitempty"`

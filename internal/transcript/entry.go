@@ -46,6 +46,9 @@ type Entry struct {
 	Time    int64 // unix ms
 	Ask     *wire.Ask
 	Sub     *SubagentEvent // RoleSubagent
+	// command: a user entry the harness itself took (a slash command, "!"):
+	// it asks the agent something only when the agent went to work on it.
+	command bool
 }
 
 // Image is one image of an entry: Data (decoded) when the transcript holds

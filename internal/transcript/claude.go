@@ -289,10 +289,10 @@ func claudeUserText(s string) (Entry, bool) {
 				text += " " + args
 			}
 		}
-		return Entry{Role: RoleUser, Text: text}, true
+		return Entry{Role: RoleUser, Text: text, command: true}, true
 	}
 	if m := claudeBashInput.FindStringSubmatch(trimmed); m != nil {
-		return Entry{Role: RoleUser, Text: "!" + m[1]}, true
+		return Entry{Role: RoleUser, Text: "!" + m[1], command: true}, true
 	}
 	for _, tag := range claudeNoiseTags {
 		if strings.HasPrefix(trimmed, tag) {

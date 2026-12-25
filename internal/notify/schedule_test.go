@@ -13,6 +13,10 @@ func TestScheduleReplaceKeyAndLinks(t *testing.T) {
 	run := wire.NotificationData{Reason: "schedule", ScheduleID: "00112233aabbccdd", RunID: "ffeeddccbbaa9988"}
 	sched := wire.NotificationData{Reason: "schedule", ScheduleID: "00112233aabbccdd"}
 	session := wire.NotificationData{Reason: "exited", SessionID: "0123456789abcdef"}
+	suggestions := wire.NotificationData{Reason: "suggestion"}
+	if k := ReplaceKey(suggestions); k != "suggestion" || IsSessionKey(k) {
+		t.Errorf("ReplaceKey(suggestions) = %q", k)
+	}
 	if k := ReplaceKey(run); k != "schedule_00112233aabbccdd" || IsSessionKey(k) || ReplaceKey(sched) != k {
 		t.Errorf("ReplaceKey(run) = %q, (schedule) = %q", k, ReplaceKey(sched))
 	}
@@ -30,6 +34,7 @@ func TestScheduleReplaceKeyAndLinks(t *testing.T) {
 			"https://x.example/open#h=hid&r=ffeeddccbbaa9988&sc=00112233aabbccdd"},
 		{sched, "sshtermx://open?h=hid&sc=00112233aabbccdd", "https://x.example/open#h=hid&sc=00112233aabbccdd"},
 		{session, "sshtermx://open?h=hid&s=0123456789abcdef", "https://x.example/open#h=hid&s=0123456789abcdef"},
+		{suggestions, "sshtermx://open?h=hid&sg=1", "https://x.example/open#h=hid&sg=1"},
 		{Fold([]wire.NotificationData{run, session}, "en"), "sshtermx://open?h=hid&sc=", "https://x.example/open#h=hid&sc="},
 		{Fold([]wire.NotificationData{session, session}, "en"), "sshtermx://open?h=hid", "https://x.example/open#h=hid"},
 	} {

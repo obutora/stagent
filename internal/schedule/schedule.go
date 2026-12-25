@@ -4,6 +4,7 @@
 package schedule
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"path/filepath"
@@ -86,6 +87,7 @@ const (
 	retriesMax           = 3
 	retryDelayMinMax     = 60
 	stopAfterFailuresMax = 100
+	suggestTimeoutMin    = 10
 )
 
 func validateLimits(s wire.Schedule) error {
@@ -120,9 +122,45 @@ func RetryDelay(s wire.Schedule) time.Duration {
 	return time.Duration(s.RetryDelayMin) * time.Minute
 }
 
+// NewSuggest is the schedule that makes suggestions as set says, in
+// directory cwd: the times in order, each once. The error says what of set
+// is not allowed.
+func NewSuggest(set wire.SuggestionSettings, cwd string) (wire.Schedule, error) {
+	s := wire.Schedule{
+		Name: wire.ScheduleKindSuggest, Kind: wire.ScheduleKindSuggest, Harness: set.Harness, Lang: set.Lang, Cwd: cwd,
+		When: wire.ScheduleWhen{Every: wire.EveryTimes, Times: sorted(set.Times), Days: sorted(set.Days)}, TZ: set.TZ,
+		State: wire.SchedulePaused, Permission: wire.PermissionRead, Notify: wire.ScheduleNotifyOff,
+		TimeoutMin: new(suggestTimeoutMin), Retries: 1, RetryDelayMin: DefaultRetryDelayMin,
+	}
+	if set.Enabled {
+		s.State = wire.ScheduleActive
+	}
+	if set.Notify {
+		s.Notify = wire.ScheduleNotifyAlways
+	}
+	if !slices.Contains(wire.ScheduleHarnesses, s.Harness) {
+		return s, fmt.Errorf("harness %q is not %s", s.Harness, wire.ScheduleHarnessNames())
+	}
+	if n := len(s.When.Times); n > wire.SuggestionTimesMax {
+		return s, fmt.Errorf("times: %d is over %d", n, wire.SuggestionTimesMax)
+	}
+	if _, err := Location(s.TZ); err != nil {
+		return s, err
+	}
+	return s, ValidateWhen(s.When)
+}
+
+// sorted is xs in order, each once.
+func sorted[T cmp.Ordered](xs []T) []T {
+	return slices.Compact(slices.Sorted(slices.Values(xs)))
+}
+
 // ValidateRun checks what schedule.preview needs: the kind, its command,
 // the time zone and the times.
 func ValidateRun(s wire.Schedule) error {
+	if s.When.Every == wire.EveryTimes {
+		return fmt.Errorf("when.every %q is not supported", s.When.Every)
+	}
 	switch s.Kind {
 	case wire.ScheduleKindCommand:
 		if strings.TrimSpace(s.Command) == "" {
@@ -166,12 +204,17 @@ func ValidateWhen(w wire.ScheduleWhen) error {
 		if len(w.Days) == 0 {
 			return errors.New("when.days is empty")
 		}
-		for _, d := range w.Days {
-			if d < 0 || d > 6 {
-				return fmt.Errorf("when.days: %d is not 0 (Sunday) … 6 (Saturday)", d)
+		return validateDays(w.Days)
+	case wire.EveryTimes:
+		if len(w.Times) == 0 {
+			return errors.New("when.times is empty")
+		}
+		for _, t := range w.Times {
+			if _, _, err := clock(t); err != nil {
+				return err
 			}
 		}
-		return nil
+		return validateDays(w.Days)
 	case wire.EveryHours:
 		if w.Hours < 1 || w.Hours > 23 {
 			return fmt.Errorf("when.hours %d is not 1 … 23", w.Hours)
@@ -191,6 +234,15 @@ func ValidateWhen(w wire.ScheduleWhen) error {
 		return err
 	}
 	return fmt.Errorf("when.every %q is not supported", w.Every)
+}
+
+func validateDays(days []int) error {
+	for _, d := range days {
+		if d < 0 || d > 6 {
+			return fmt.Errorf("when.days: %d is not 0 (Sunday) … 6 (Saturday)", d)
+		}
+	}
+	return nil
 }
 
 // clock parses "HH:MM".
@@ -217,10 +269,28 @@ func Next(w wire.ScheduleWhen, loc *time.Location, after time.Time) (time.Time, 
 	if ValidateWhen(w) != nil {
 		return time.Time{}, false
 	}
-	if w.Every == wire.EveryOnce {
+	switch w.Every {
+	case wire.EveryOnce:
 		return nextOnce(w, loc, after)
+	case wire.EveryTimes:
+		return nextOfTimes(w, loc, after)
 	}
 	return timesOf(w).next(loc, after)
+}
+
+// nextOfTimes is the first of w's Times to come after after.
+func nextOfTimes(w wire.ScheduleWhen, loc *time.Location, after time.Time) (time.Time, bool) {
+	var first time.Time
+	one := wire.ScheduleWhen{Every: wire.EveryDaily}
+	if len(w.Days) > 0 {
+		one = wire.ScheduleWhen{Every: wire.EveryWeekly, Days: w.Days}
+	}
+	for _, one.Time = range w.Times {
+		if t, ok := timesOf(one).next(loc, after); ok && (first.IsZero() || t.Before(first)) {
+			first = t
+		}
+	}
+	return first, !first.IsZero()
 }
 
 // NextN is the next n times after after.

@@ -232,6 +232,8 @@ type Daemon struct {
 	// retryWaits: the retry each schedule waits to run, by schedule id
 	// (kept in memory only: a daemon restart drops them).
 	retryWaits map[string]*retryWait
+	// suggestions as suggestions.json keeps them (suggestions.go).
+	suggestions suggestionsFile
 
 	// usage counts the tokens of the transcripts (see usage.go);
 	// usageNudge asks its goroutine for a scan. usageSent is when
@@ -442,6 +444,10 @@ func New(opts Options) (*Daemon, error) {
 	if err != nil {
 		opts.Logf("daemon: schedules: %v (starting without schedules)", err)
 	}
+	suggestions, err := loadSuggestions(l.Suggestions)
+	if err != nil {
+		opts.Logf("daemon: suggestions: %v (starting without suggestions)", err)
+	}
 	relays, err := loadRelays(l.Relays)
 	if err != nil {
 		opts.Logf("daemon: relays: %v (starting without the relay trace)", err)
@@ -486,6 +492,7 @@ func New(opts Options) (*Daemon, error) {
 		runs:        schedule.RunLog{Dir: l.ScheduleRuns},
 		pendingRuns: map[string]*pendingRun{},
 		retryWaits:  map[string]*retryWait{},
+		suggestions: suggestions,
 
 		usage:      usage.Open(l.UsageIndex, roots),
 		limits:     usage.OpenLimits(l.UsageLimits),
@@ -762,7 +769,7 @@ func (d *Daemon) serveConn(nc net.Conn) {
 
 // agentRefusal is the error for the methods a connection from a coding
 // agent's process tree may not call (ADR 0004): those that change settings
-// or stop the daemon, those that change tasks, schedules or stopped agents
+// or stop the daemon, those that change tasks, schedules, suggestions or stopped agents
 // (or start one: stopped.claim), session.end, which ends a session,
 // session.end_later and session.end_cancel, which book or drop its end,
 // session.set_nickname, which names one, session.set_groups, which moves
@@ -790,6 +797,7 @@ func (d *Daemon) handle(ctx context.Context, cs *connState, m *wire.Msg) (any, e
 		wire.MethodScheduleCreate,
 		wire.MethodScheduleUpdate, wire.MethodScheduleRemove, wire.MethodSchedulePause, wire.MethodScheduleResume,
 		wire.MethodScheduleRunNow,
+		wire.MethodSuggestionConfigure, wire.MethodSuggestionRunNow, wire.MethodSuggestionDismiss,
 		wire.MethodStoppedRemove, wire.MethodStoppedClaim, wire.MethodStoppedUnclaim,
 		wire.MethodSessionEnd, wire.MethodSessionEndLater, wire.MethodSessionEndCancel, wire.MethodSessionSetNickname,
 		wire.MethodSessionSetMuted, wire.MethodSessionSetGroups,
@@ -804,7 +812,8 @@ func (d *Daemon) handle(ctx context.Context, cs *connState, m *wire.Msg) (any, e
 	switch m.Method {
 	case wire.MethodScheduleList, wire.MethodScheduleCreate, wire.MethodScheduleRuns, wire.MethodSchedulePreview,
 		wire.MethodScheduleUpdate, wire.MethodScheduleRemove, wire.MethodSchedulePause, wire.MethodScheduleResume,
-		wire.MethodScheduleRunNow, wire.MethodScheduleOutput:
+		wire.MethodScheduleRunNow, wire.MethodScheduleOutput,
+		wire.MethodSuggestionGet, wire.MethodSuggestionConfigure, wire.MethodSuggestionRunNow, wire.MethodSuggestionDismiss:
 		if !schedulesServed {
 			return nil, wire.Errorf(wire.ErrUnsupported, "%s: schedules run on Linux and macOS only", m.Method)
 		}
@@ -1008,6 +1017,24 @@ func (d *Daemon) handle(ctx context.Context, cs *connState, m *wire.Msg) (any, e
 			return nil, err
 		}
 		return d.scheduleOutput(p)
+
+	// bridge → daemon (suggestions)
+	case wire.MethodSuggestionGet:
+		return d.suggestionGet(), nil
+	case wire.MethodSuggestionConfigure:
+		var p wire.SuggestionConfigureParams
+		if err := rpc.Decode(m, &p); err != nil {
+			return nil, err
+		}
+		return d.suggestionConfigure(p.Settings)
+	case wire.MethodSuggestionRunNow:
+		return d.suggestionRunNow()
+	case wire.MethodSuggestionDismiss:
+		var p wire.SuggestionRef
+		if err := rpc.Decode(m, &p); err != nil {
+			return nil, err
+		}
+		return d.suggestionDismiss(p.ID)
 
 	// bridge, `stagent task` → daemon (tasks)
 	case wire.MethodTaskRegister:
@@ -1332,6 +1359,10 @@ func (d *Daemon) watch(cs *connState, id *int64, p wire.WatchParams) {
 		Seq:         d.log.Seq(),
 		Missed:      missed,
 		Truncated:   truncated,
+	}
+	if schedulesServed {
+		st := d.suggestionStateLocked()
+		res.Suggestions = &st
 	}
 	b, err := json.Marshal(res)
 	if err != nil {

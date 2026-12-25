@@ -58,6 +58,11 @@ type Layout struct {
 	// <StateDir>/schedule-runs
 	Schedules    string
 	ScheduleRuns string
+	// Suggestions holds the suggestions (やることの提案); only the daemon
+	// writes it: <StateDir>/suggestions.json. SuggestDir is where the agent
+	// that makes them runs, with what it reads: <StateDir>/suggest
+	Suggestions string
+	SuggestDir  string
 	// StoppedAgents holds the agents of live sessions and the stopped
 	// agents (止まった agent) with the boot they were recorded in; only
 	// the daemon writes it: <StateDir>/agents.json
@@ -142,6 +147,8 @@ func resolve(home string, isolated bool) (*Layout, error) {
 	l.SetupApprovals = filepath.Join(l.StateDir, "setup-approvals.json")
 	l.Schedules = filepath.Join(l.StateDir, "schedules.json")
 	l.ScheduleRuns = filepath.Join(l.StateDir, "schedule-runs")
+	l.Suggestions = filepath.Join(l.StateDir, "suggestions.json")
+	l.SuggestDir = filepath.Join(l.StateDir, "suggest")
 	l.StoppedAgents = filepath.Join(l.StateDir, "agents.json")
 	l.Relays = filepath.Join(l.StateDir, "relays.json")
 	l.Delegations = filepath.Join(l.StateDir, "delegations.json")

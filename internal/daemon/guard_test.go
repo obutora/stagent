@@ -70,6 +70,9 @@ func TestAgentRefusedMethods(t *testing.T) {
 		{wire.MethodSchedulePause, wire.ScheduleRef{ID: "0123456789abcdef"}},
 		{wire.MethodScheduleResume, wire.ScheduleRef{ID: "0123456789abcdef"}},
 		{wire.MethodScheduleRunNow, wire.ScheduleRef{ID: "0123456789abcdef"}},
+		{wire.MethodSuggestionConfigure, wire.SuggestionConfigureParams{}},
+		{wire.MethodSuggestionRunNow, nil},
+		{wire.MethodSuggestionDismiss, wire.SuggestionRef{ID: "0123456789abcdef"}},
 		{wire.MethodStoppedRemove, wire.StoppedRef{ID: "0123456789abcdef"}},
 		{wire.MethodStoppedClaim, wire.StoppedClaimParams{ID: "0123456789abcdef", SessionID: "fedcba9876543210"}},
 		{wire.MethodStoppedUnclaim, wire.StoppedClaimParams{ID: "0123456789abcdef", SessionID: "fedcba9876543210"}},
@@ -102,6 +105,7 @@ func TestAgentRefusedMethods(t *testing.T) {
 	if schedulesServed {
 		readers = append(readers,
 			rpcCall{wire.MethodScheduleList, nil},
+			rpcCall{wire.MethodSuggestionGet, nil},
 			rpcCall{wire.MethodScheduleRuns, wire.ScheduleRunsParams{ID: "0123456789abcdef"}},
 			rpcCall{wire.MethodSchedulePreview, wire.ScheduleCreateParams{Schedule: daily}})
 		readers = append(readers,

@@ -541,6 +541,7 @@ func (d *Daemon) recomputeLocked(s *session, cancelApprovals bool) bool {
 	}
 	if state == wire.StateWorking && source == wire.SourceHook {
 		d.settlePushLocked(s)
+		d.suggestionTakenUpLocked(s)
 	}
 	d.debounceLocked(s)
 	return true

@@ -89,6 +89,10 @@ const (
 	PhraseNoticeReplyCut
 	PhraseNoticeOmitted
 	PhraseNoticeShow
+	// The title and body of a notification about suggestions (reason
+	// suggestion): how many there are (%d), never what they say.
+	PhraseSuggestions
+	PhraseSuggestionsMade
 	phraseCount
 )
 
@@ -157,6 +161,9 @@ var phrases = map[string][phraseCount]string{
 		PhraseNoticeReplyCut:    "(The reply was cut at 4 KiB.)",
 		PhraseNoticeOmitted:     "The delegated agent's reply was left out: this notice is too long.",
 		PhraseNoticeShow:        "Full reply and state: stagent delegate show %s",
+
+		PhraseSuggestions:     "Suggested next steps",
+		PhraseSuggestionsMade: "%d to look at",
 	},
 	wire.LangJa: {
 		PhraseWaitingInput:        "入力待ち",
@@ -222,6 +229,9 @@ var phrases = map[string][phraseCount]string{
 		PhraseNoticeReplyCut:    "（返事は 4 KiB で切りました）",
 		PhraseNoticeOmitted:     "知らせが長くなるため、委譲の子の返事は省きました。",
 		PhraseNoticeShow:        "全文と状態: stagent delegate show %s",
+
+		PhraseSuggestions:     "やることの提案",
+		PhraseSuggestionsMade: "%d 件あります",
 	},
 	wire.LangKo: {
 		PhraseWaitingInput:        "입력 대기",
@@ -287,6 +297,9 @@ var phrases = map[string][phraseCount]string{
 		PhraseNoticeReplyCut:    "(답변은 4 KiB에서 잘랐습니다)",
 		PhraseNoticeOmitted:     "알림이 길어져 위임받은 에이전트의 답변은 생략했습니다.",
 		PhraseNoticeShow:        "전문과 상태: stagent delegate show %s",
+
+		PhraseSuggestions:     "다음 할 일 제안",
+		PhraseSuggestionsMade: "%d건이 있습니다",
 	},
 	wire.LangZh: {
 		PhraseWaitingInput:        "等待输入",
@@ -352,6 +365,9 @@ var phrases = map[string][phraseCount]string{
 		PhraseNoticeReplyCut:    "（回复已在 4 KiB 处截断）",
 		PhraseNoticeOmitted:     "通知过长，已省略受委托智能体的回复。",
 		PhraseNoticeShow:        "完整回复与状态：stagent delegate show %s",
+
+		PhraseSuggestions:     "下一步建议",
+		PhraseSuggestionsMade: "共 %d 条",
 	},
 }
 

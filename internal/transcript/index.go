@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -168,8 +169,9 @@ type fileStat struct {
 }
 
 // List returns the newest conversations of the given harnesses (all when
-// empty), at most limit per harness, newest first.
-func (x *Index) List(harnesses []string, limit int) ([]wire.Conversation, error) {
+// empty), at most limit per harness, newest first, without those of the
+// directories skipCwd.
+func (x *Index) List(harnesses []string, limit int, skipCwd ...string) ([]wire.Conversation, error) {
 	if limit <= 0 {
 		limit = DefaultLimit
 	}
@@ -202,7 +204,7 @@ func (x *Index) List(harnesses []string, limit int) ([]wire.Conversation, error)
 				x.entries[f.path] = e
 				x.dirty = true
 			}
-			if e.Skip || e.ID == "" || e.Cwd == "" {
+			if e.Skip || e.ID == "" || e.Cwd == "" || slices.Contains(skipCwd, e.Cwd) {
 				continue
 			}
 			out = append(out, wire.Conversation{

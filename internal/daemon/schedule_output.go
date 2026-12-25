@@ -21,7 +21,7 @@ const keptRunOutputs = 5
 func (d *Daemon) scheduleOutput(p wire.ScheduleOutputParams) (wire.ScheduleOutputResult, error) {
 	const method = wire.MethodScheduleOutput
 	d.mu.Lock()
-	if d.scheduleLocked(p.ID) == nil {
+	if d.userScheduleLocked(p.ID) == nil {
 		d.mu.Unlock()
 		return wire.ScheduleOutputResult{}, notFound(method, p.ID)
 	}

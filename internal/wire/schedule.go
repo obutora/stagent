@@ -122,6 +122,8 @@ type Schedule struct {
 	Harness    string `json:"harness,omitempty"`
 	Prompt     string `json:"prompt,omitempty"`
 	Permission string `json:"permission,omitempty"`
+	// Lang of a suggest schedule is SuggestionSettings.Lang.
+	Lang string `json:"lang,omitempty"`
 	// TimeoutMin is a run's time limit in minutes (omitted: 60; 0: none).
 	// At it the run is sent terminate, kill 10 seconds later, and is
 	// recorded as RunTimedOut.
@@ -181,7 +183,10 @@ type ScheduleWhen struct {
 	Every string `json:"every"`
 	// Time is "HH:MM" (daily, weekdays, weekly).
 	Time string `json:"time,omitempty"`
-	// Days are the weekdays of a weekly schedule, 0 Sunday … 6 Saturday.
+	// Times are "HH:MM" each (EveryTimes).
+	Times []string `json:"times,omitempty"`
+	// Days are the weekdays of a weekly schedule, 0 Sunday … 6 Saturday
+	// (EveryTimes: none is every day).
 	Days []int `json:"days,omitempty"`
 	// Date is "YYYY-MM-DD" (once).
 	Date string `json:"date,omitempty"`

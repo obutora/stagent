@@ -19,6 +19,9 @@ import (
 const (
 	scheduleKeyPrefix   = "schedule_"
 	delegationKeyPrefix = "delegation_"
+	// suggestionKey is the ReplaceKey of every notification about
+	// suggestions: the newest stands for them all.
+	suggestionKey = "suggestion"
 )
 
 // ReplaceKey is what n replaces and is replaced by: its schedule's for a
@@ -31,6 +34,8 @@ func ReplaceKey(n wire.NotificationData) string {
 		return scheduleKeyPrefix + n.ScheduleID
 	case n.DelegationID != "":
 		return delegationKeyPrefix + n.DelegationID
+	case n.Reason == wire.ReasonSuggestion:
+		return suggestionKey
 	case isUsage(n):
 		return usageReplaceKey(n)
 	}
@@ -42,7 +47,7 @@ func ReplaceKey(n wire.NotificationData) string {
 // delegation request's is settled by no session.
 func IsSessionKey(key string) bool {
 	return !strings.HasPrefix(key, scheduleKeyPrefix) && !strings.HasPrefix(key, usageKeyPrefix) &&
-		!strings.HasPrefix(key, delegationKeyPrefix)
+		!strings.HasPrefix(key, delegationKeyPrefix) && key != suggestionKey
 }
 
 // linkValues are the values a link to n carries besides h: s=<session>,
@@ -50,7 +55,7 @@ func IsSessionKey(key string) bool {
 // folding some schedule's notification (the host's schedules), or
 // u=<harness> for a limit window's (an empty u= for a digest folding one:
 // the host's usage screen either way), or dl=<request> for a delegation
-// request's.
+// request's, or sg=1 for the suggestions.
 func linkValues(n wire.NotificationData) url.Values {
 	v := url.Values{}
 	switch {
@@ -63,6 +68,8 @@ func linkValues(n wire.NotificationData) url.Values {
 		v.Set("u", n.Harness)
 	case n.DelegationID != "":
 		v.Set("dl", n.DelegationID)
+	case n.Reason == wire.ReasonSuggestion:
+		v.Set("sg", "1")
 	case n.Schedules:
 		v.Set("sc", "")
 	case n.Usage:
@@ -107,7 +114,7 @@ func PageURLOf(clickPage, hostID string, n wire.NotificationData) string {
 
 // sessionless reports whether n links elsewhere than to its session: a
 // schedule's, a limit window's or a delegation request's notification, or
-// a digest folding one of the first two.
+// a digest folding one of the first two, or one about suggestions.
 func sessionless(n wire.NotificationData) bool {
-	return n.ScheduleID != "" || n.Schedules || isUsage(n) || n.Usage || n.DelegationID != ""
+	return n.ScheduleID != "" || n.Schedules || isUsage(n) || n.Usage || n.DelegationID != "" || n.Reason == wire.ReasonSuggestion
 }

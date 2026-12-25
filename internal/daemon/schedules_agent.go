@@ -50,7 +50,11 @@ func (d *Daemon) agentRunEndedLocked(p *pendingRun, sessionID string, exitCode i
 			o.Result = wire.RunFailed
 		}
 	}
-	p.run.Denials, p.run.ConversationID, p.run.Summary, p.run.Unjudged = o.Denials, o.ConversationID, o.Summary, o.Unjudged
+	if s := d.scheduleLocked(p.scheduleID); s != nil && s.Kind == wire.ScheduleKindSuggest {
+		o = d.suggestRunEndedLocked(s, o)
+	}
+	p.run.Denials, p.run.ConversationID, p.run.Unjudged = o.Denials, o.ConversationID, o.Unjudged
+	p.run.Summary = schedagent.Clip(o.Summary, wire.ScheduleSummaryMax)
 	p.run.AuthFailed = o.AuthFailed
 	d.endRunLocked(p.run.RunID, o.Result, &exitCode, o.Error)
 }

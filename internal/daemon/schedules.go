@@ -73,6 +73,9 @@ type pendingRun struct {
 	limit    time.Duration
 	killed   bool
 	removing bool
+	// preparing: what its agent reads is being written, so its holder is
+	// not started yet (suggestions.go).
+	preparing bool
 }
 
 // schedulesServed: schedule.* and the runs work on Linux and macOS only
@@ -166,7 +169,7 @@ func (d *Daemon) sinceLocked(s *wire.Schedule, now time.Time) time.Time {
 // that it passed (skipped_paused).
 func (d *Daemon) planLocked(s *wire.Schedule, after time.Time) {
 	delete(d.schedDue, s.ID)
-	if s.Kind != wire.ScheduleKindCommand && s.Kind != wire.ScheduleKindAgent {
+	if !runnable(s) {
 		return
 	}
 	if s.State != wire.ScheduleActive && (s.State != wire.SchedulePaused || s.When.Every != wire.EveryOnce) {
@@ -179,6 +182,24 @@ func (d *Daemon) planLocked(s *wire.Schedule, after time.Time) {
 	if t, ok := schedule.Next(s.When, loc, after); ok {
 		d.schedDue[s.ID] = t
 	}
+}
+
+// runnable: this version runs s's kind.
+func runnable(s *wire.Schedule) bool {
+	switch s.Kind {
+	case wire.ScheduleKindCommand, wire.ScheduleKindAgent, wire.ScheduleKindSuggest:
+		return true
+	}
+	return false
+}
+
+// userScheduleLocked is the schedule schedule.* names by id: any but the
+// daemon's own (suggestions.go).
+func (d *Daemon) userScheduleLocked(id string) *wire.Schedule {
+	if s := d.scheduleLocked(id); s != nil && s.Kind != wire.ScheduleKindSuggest {
+		return s
+	}
+	return nil
 }
 
 func (d *Daemon) scheduleLocked(id string) *wire.Schedule {
@@ -301,7 +322,7 @@ func newRun(s *wire.Schedule, at, now time.Time, trigger, result string) wire.Sc
 	} else {
 		run.EndedAt = now.UnixMilli()
 	}
-	if s.Kind == wire.ScheduleKindAgent {
+	if s.Kind != wire.ScheduleKindCommand {
 		run.Harness = s.Harness
 	}
 	if loc, err := schedule.Location(s.TZ); err == nil {
@@ -325,13 +346,21 @@ func (d *Daemon) addRunLocked(s *wire.Schedule, run wire.ScheduleRun) runStart {
 // startLocked has run's newest try, recorded running, wait for its end
 // (pendingRuns); it is to start as s is now.
 func (d *Daemon) startLocked(s *wire.Schedule, run wire.ScheduleRun) runStart {
-	d.pendingRuns[run.RunID] = &pendingRun{scheduleID: s.ID, run: run, since: time.Now()}
+	d.pendingRuns[run.RunID] = &pendingRun{
+		scheduleID: s.ID, run: run, since: time.Now(), preparing: s.Kind == wire.ScheduleKindSuggest,
+	}
 	return runStart{*s, run}
 }
 
 // startRun starts the holder of a run (spawnDetached): $SHELL -c
 // '<command>' in the schedule's directory.
 func (d *Daemon) startRun(r runStart) {
+	if r.s.Kind == wire.ScheduleKindSuggest {
+		var ok bool
+		if r.s, ok = d.prepareSuggestRun(r); !ok {
+			return
+		}
+	}
 	env := d.detachedEnv("schedule " + r.s.ID)
 	sid := r.run.SessionID
 	exe, err := daemonclient.Exe()
@@ -427,6 +456,7 @@ func (d *Daemon) reviewRunsLocked() {
 		}
 		late := time.Since(p.since) > d.opts.RunStartGrace
 		switch {
+		case p.preparing:
 		case p.restored && late:
 			d.endRunLocked(id, wire.RunUndetermined, nil, "")
 		case p.restored:
@@ -477,7 +507,11 @@ func (d *Daemon) endRunLocked(runID, result string, exitCode *int, msg string) {
 		// timed out, not "could not be judged".
 		r.Unjudged = false
 	}
-	if r.Summary == "" { // an agent run's is its last reply
+	// An agent run's is its last reply; the suggestions' has none (its
+	// output is about other conversations).
+	if s := d.scheduleLocked(p.scheduleID); s != nil && s.Kind == wire.ScheduleKindSuggest {
+		d.removeSuggestDocument()
+	} else if r.Summary == "" {
 		r.Summary = d.runSummary(r.SessionID)
 	}
 	if err := d.runs.Update(p.scheduleID, r); err != nil {
@@ -556,7 +590,9 @@ func (d *Daemon) scheduleList() wire.ScheduleListResult {
 	defer d.mu.Unlock()
 	res := wire.ScheduleListResult{Schedules: make([]wire.ScheduleEntry, 0, len(d.schedules))}
 	for _, s := range d.schedules {
-		res.Schedules = append(res.Schedules, d.entryLocked(s))
+		if s.Kind != wire.ScheduleKindSuggest {
+			res.Schedules = append(res.Schedules, d.entryLocked(s))
+		}
 	}
 	return res
 }
@@ -591,7 +627,7 @@ func (d *Daemon) scheduleCreate(p wire.ScheduleCreateParams) (wire.ScheduleEntry
 func (d *Daemon) scheduleRuns(p wire.ScheduleRunsParams) (wire.ScheduleRunsResult, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	if d.scheduleLocked(p.ID) == nil {
+	if d.userScheduleLocked(p.ID) == nil {
 		return wire.ScheduleRunsResult{}, notFound(wire.MethodScheduleRuns, p.ID)
 	}
 	runs, err := d.runs.List(p.ID)

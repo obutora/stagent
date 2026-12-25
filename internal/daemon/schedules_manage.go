@@ -75,6 +75,10 @@ func notFound(method, id string) error {
 // entry.
 func (d *Daemon) scheduleChangedLocked(s *wire.Schedule) wire.ScheduleEntry {
 	e := d.entryLocked(s)
+	if s.Kind == wire.ScheduleKindSuggest {
+		d.suggestionsChangedLocked()
+		return e
+	}
 	d.broadcastLocked(wire.NotifyScheduleChanged, wire.ScheduleChanged{ID: s.ID, Entry: &e})
 	return e
 }
@@ -123,7 +127,7 @@ func (d *Daemon) scheduleUpdate(p wire.ScheduleUpdateParams) (wire.ScheduleEntry
 	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	cur := d.scheduleLocked(p.ID)
+	cur := d.userScheduleLocked(p.ID)
 	if cur == nil {
 		return wire.ScheduleEntry{}, notFound(method, p.ID)
 	}
@@ -162,7 +166,7 @@ func (d *Daemon) scheduleUpdate(p wire.ScheduleUpdateParams) (wire.ScheduleEntry
 func (d *Daemon) scheduleSetState(method, id, state string) (wire.ScheduleEntry, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	s := d.scheduleLocked(id)
+	s := d.userScheduleLocked(id)
 	if s == nil {
 		return wire.ScheduleEntry{}, notFound(method, id)
 	}
@@ -194,23 +198,26 @@ func (d *Daemon) scheduleSetState(method, id, state string) (wire.ScheduleEntry,
 func (d *Daemon) scheduleRunNow(id string) (wire.ScheduleRun, error) {
 	const method = wire.MethodScheduleRunNow
 	d.mu.Lock()
-	s := d.scheduleLocked(id)
+	defer d.mu.Unlock()
+	s := d.userScheduleLocked(id)
 	switch {
 	case s == nil:
-		d.mu.Unlock()
 		return wire.ScheduleRun{}, notFound(method, id)
-	case d.runningLocked(id):
-		d.mu.Unlock()
-		return wire.ScheduleRun{}, wire.Errorf(wire.ErrBusy, "%s: the previous run of %q is still running", method, id)
-	case s.Kind != wire.ScheduleKindCommand && s.Kind != wire.ScheduleKindAgent:
-		d.mu.Unlock()
+	case !runnable(s):
 		return wire.ScheduleRun{}, wire.Errorf(wire.ErrUnsupported, "%s: this stagent cannot run a %q schedule", method, s.Kind)
+	}
+	return d.runNowLocked(method, s)
+}
+
+// runNowLocked starts a run of s now (busy while its previous one runs).
+func (d *Daemon) runNowLocked(method string, s *wire.Schedule) (wire.ScheduleRun, error) {
+	if d.runningLocked(s.ID) {
+		return wire.ScheduleRun{}, wire.Errorf(wire.ErrBusy, "%s: the previous run of %q is still running", method, s.ID)
 	}
 	d.dropRetryLocked(s) // run_now comes before the retry s waits to run
 	now := d.now()
 	start := d.addRunLocked(s, newRun(s, now, now, wire.RunTriggerNow, wire.RunRunning))
 	d.scheduleChangedLocked(s)
-	d.mu.Unlock()
 	go d.startRun(start)
 	return start.run, nil
 }
@@ -221,7 +228,7 @@ func (d *Daemon) scheduleRunNow(id string) (wire.ScheduleRun, error) {
 func (d *Daemon) scheduleRemove(id string, stopRun bool) (struct{}, error) {
 	const method = wire.MethodScheduleRemove
 	d.mu.Lock()
-	if d.scheduleLocked(id) == nil {
+	if d.userScheduleLocked(id) == nil {
 		d.mu.Unlock()
 		return struct{}{}, notFound(method, id)
 	}
