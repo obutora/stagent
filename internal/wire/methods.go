@@ -43,6 +43,10 @@ const (
 	// (SessionMutedParams → {}): a muted session raises no notification;
 	// refused to coding agents' process trees.
 	MethodSessionSetMuted = "session.set_muted"
+	// session.set_groups (since 0.37.0) places sessions in the groups of
+	// the desktop app's list (SessionSetGroupsParams → {}); refused to
+	// coding agents' process trees.
+	MethodSessionSetGroups = "session.set_groups"
 	// browser.open (since 0.32.0; `stagent open`) sends a URL for the
 	// watching apps to open on their own machine (BrowserOpenParams →
 	// BrowserOpenResult); refused to coding agents' process trees. The
@@ -78,6 +82,7 @@ var DaemonMethods = map[string]bool{
 	MethodStoppedRemove:       true,
 	MethodSessionSetNickname:  true,
 	MethodSessionSetMuted:     true,
+	MethodSessionSetGroups:    true,
 	MethodSessionResumeAt:     true,
 	MethodSessionResumeCancel: true,
 	MethodSessionEndLater:     true,
@@ -414,6 +419,19 @@ type SessionNicknameParams struct {
 type SessionMutedParams struct {
 	ID    string `json:"id"`
 	Muted bool   `json:"muted"`
+}
+
+// SessionSetGroupsParams is session.set_groups: where each of the sessions
+// goes, at once.
+type SessionSetGroupsParams struct {
+	Sessions []SessionPlace `json:"sessions"`
+}
+
+// SessionPlace is a session and the groups around it, outermost first
+// (empty: in none).
+type SessionPlace struct {
+	ID     string         `json:"id"`
+	Groups []SessionGroup `json:"groups"`
 }
 
 type ConfigResult struct {

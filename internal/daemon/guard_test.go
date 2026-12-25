@@ -80,6 +80,7 @@ func TestAgentRefusedMethods(t *testing.T) {
 		{wire.MethodSessionEndLater, wire.EndLaterParams{ID: "0123456789abcdef", AfterMs: 1000}},
 		{wire.MethodSessionEndCancel, wire.SessionRef{ID: "0123456789abcdef"}},
 		{wire.MethodSessionSetMuted, wire.SessionMutedParams{ID: "0123456789abcdef", Muted: true}},
+		{wire.MethodSessionSetGroups, wire.SessionSetGroupsParams{Sessions: []wire.SessionPlace{{ID: "0123456789abcdef"}}}},
 		{wire.MethodBrowserOpen, wire.BrowserOpenParams{URL: "https://example.com/"}},
 	} {
 		if err := do(m.method, m.params); errCode(err) != wire.ErrAgentRefused {

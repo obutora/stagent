@@ -36,19 +36,23 @@ import (
 // gives no nickname to a session the user took one from.
 //
 // Muting (session.set_muted) is kept the same way: Session.muted while the
-// session is listed, its id in nicknames.json while it lives.
+// session is listed, its id in nicknames.json while it lives. So are the
+// groups the user puts it into (groups.go).
 
 // nicknameMax is how many characters (code points) a nickname may have.
 const nicknameMax = 40
 
 // nicknamesFile is the document stored in nicknames.json: the nicknames by
 // session id, the ids of those the daemon gave (Auto), of the sessions
-// whose nickname is settled (Named) and of the muted sessions (Muted).
+// whose nickname is settled (Named) and of the muted sessions (Muted), and
+// the groups of the sessions the user placed (Groups).
 type nicknamesFile struct {
 	Nicknames map[string]string `json:"nicknames"`
 	Auto      []string          `json:"auto,omitempty"`
 	Named     []string          `json:"named,omitempty"`
 	Muted     []string          `json:"muted,omitempty"`
+
+	Groups map[string][]wire.SessionGroup `json:"groups,omitempty"`
 }
 
 func loadNicknames(path string) (nicknamesFile, error) {
@@ -67,7 +71,7 @@ func loadNicknames(path string) (nicknamesFile, error) {
 // saveNicknamesLocked writes nicknames.json (0600, atomically); the
 // nicknames stay in memory when it cannot be written.
 func (d *Daemon) saveNicknamesLocked() {
-	f := nicknamesFile{Nicknames: d.nicknames, Auto: sortedIDs(d.autoNamed), Named: sortedIDs(d.settled), Muted: sortedIDs(d.muted)}
+	f := nicknamesFile{Nicknames: d.nicknames, Auto: sortedIDs(d.autoNamed), Named: sortedIDs(d.settled), Muted: sortedIDs(d.muted), Groups: d.groups}
 	b, err := json.MarshalIndent(f, "", "  ")
 	if err == nil {
 		err = fsutil.WriteFileAtomic(d.layout.Nicknames, b)
@@ -82,7 +86,7 @@ func sortedIDs(set map[string]bool) []string {
 }
 
 // restoreNicknames reads nicknames.json at the daemon's start and keeps the
-// nicknames, the settled names and the mutings of the sessions whose
+// nicknames, the settled names, the mutings and the groups of the sessions whose
 // holder still answers: they register again.
 func (d *Daemon) restoreNicknames() {
 	saved, err := loadNicknames(d.layout.Nicknames)
@@ -118,8 +122,13 @@ func (d *Daemon) restoreNicknames() {
 			d.muted[id] = true
 		}
 	}
+	for id, groups := range saved.Groups {
+		if checkGroups(groups) == nil && live(id) {
+			d.groups[id] = groups
+		}
+	}
 	if len(d.nicknames) != len(saved.Nicknames) || len(d.autoNamed) != len(saved.Auto) ||
-		len(d.settled) != len(saved.Named) || len(d.muted) != len(saved.Muted) {
+		len(d.settled) != len(saved.Named) || len(d.muted) != len(saved.Muted) || len(d.groups) != len(saved.Groups) {
 		d.saveNicknamesLocked()
 	}
 }

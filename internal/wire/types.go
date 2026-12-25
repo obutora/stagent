@@ -155,6 +155,11 @@ type Session struct {
 	// nor pushed, and keeps it while the session lives, across its own
 	// restarts.
 	Muted bool `json:"muted,omitempty"`
+	// Groups are the groups of the desktop app's list around the session,
+	// outermost first (session.set_groups; omitted: the user never placed
+	// it; empty: taken out of its groups). The daemon keeps them like the
+	// nickname.
+	Groups *[]SessionGroup `json:"groups,omitempty"`
 	// LastTool is the newest tool call of the agent's transcript as one
 	// line, the tool and its summary ("Edit src/Pricing.svelte"; omitted:
 	// none yet this turn), which the daemon reads while an app watches
@@ -832,4 +837,13 @@ func (c Config) WithDefaults() Config {
 		r.ScrollbackSessionMiB = 8
 	}
 	return c
+}
+
+// SessionGroup is one group around a session: its id, the same on every
+// host the group has sessions on, the name the user gave it (omitted: none)
+// and the number an app calls it by when it has no name.
+type SessionGroup struct {
+	ID     string `json:"id"`
+	Name   string `json:"name,omitempty"`
+	Number uint32 `json:"number,omitempty"`
 }

@@ -3,6 +3,14 @@
 Each release's section is its GitHub release notes (`scripts/release.sh`
 publishes it with the binaries).
 
+## 0.37.0
+
+### Added
+
+- `session.set_groups` and `Session.groups`: the groups the user puts agents
+  and kept shells into in SSH Term Desktop's list are kept on the host, so
+  that every desktop connected to it shows the same groups.
+
 ## 0.36.0
 
 ### Added

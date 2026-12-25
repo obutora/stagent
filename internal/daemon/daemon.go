@@ -283,6 +283,8 @@ type Daemon struct {
 	autoNamed map[string]bool
 	settled   map[string]bool
 	muted     map[string]bool
+	// groups: the groups of the live sessions the user placed (groups.go).
+	groups map[string][]wire.SessionGroup
 
 	// delegations: the delegation requests (delegations.go), oldest
 	// first; delegTimer fires the next review, noticeTimer the next look
@@ -502,6 +504,7 @@ func New(opts Options) (*Daemon, error) {
 		autoNamed: map[string]bool{},
 		settled:   map[string]bool{},
 		muted:     map[string]bool{},
+		groups:    map[string][]wire.SessionGroup{},
 		resumes:   map[string]*resumeRec{},
 
 		delegations: delegations,
@@ -762,7 +765,8 @@ func (d *Daemon) serveConn(nc net.Conn) {
 // or stop the daemon, those that change tasks, schedules or stopped agents
 // (or start one: stopped.claim), session.end, which ends a session,
 // session.end_later and session.end_cancel, which book or drop its end,
-// session.set_nickname, which names one, session.resume_at and
+// session.set_nickname, which names one, session.set_groups, which moves
+// them in the user's list, session.resume_at and
 // session.resume_cancel, which book what is typed into one, relay.record
 // and relay.forget, which change the relay trace, delegation.answer,
 // which approves or refuses an agent's delegation request (ADR 0030),
@@ -788,7 +792,7 @@ func (d *Daemon) handle(ctx context.Context, cs *connState, m *wire.Msg) (any, e
 		wire.MethodScheduleRunNow,
 		wire.MethodStoppedRemove, wire.MethodStoppedClaim, wire.MethodStoppedUnclaim,
 		wire.MethodSessionEnd, wire.MethodSessionEndLater, wire.MethodSessionEndCancel, wire.MethodSessionSetNickname,
-		wire.MethodSessionSetMuted,
+		wire.MethodSessionSetMuted, wire.MethodSessionSetGroups,
 		wire.MethodSessionResumeAt, wire.MethodSessionResumeCancel,
 		wire.MethodRelayRecord, wire.MethodRelayForget,
 		wire.MethodDelegationAnswer, wire.MethodDelegationDispose,
@@ -1091,6 +1095,12 @@ func (d *Daemon) handle(ctx context.Context, cs *connState, m *wire.Msg) (any, e
 			return nil, err
 		}
 		return struct{}{}, d.setMuted(p)
+	case wire.MethodSessionSetGroups:
+		var p wire.SessionSetGroupsParams
+		if err := rpc.Decode(m, &p); err != nil {
+			return nil, err
+		}
+		return struct{}{}, d.setGroups(p)
 
 	// agents in sessions, bridge, `stagent delegate`, `stagent mcp` →
 	// daemon (delegation requests)

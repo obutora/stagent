@@ -63,7 +63,7 @@ holder answers whatever such a connection asks first with it and closes
 the connection; the daemon refuses `config.set`, `presence.set`,
 `notify.test`, `daemon.shutdown`, `session.set_nickname` (since 0.29.0),
 `session.end_later`, `session.end_cancel`, `session.set_muted` and
-`browser.open` (since 0.32.0),
+`browser.open` (since 0.32.0), `session.set_groups` (since 0.37.0),
 the methods that change tasks
 (`task.register`, `task.progress`, `task.forget`, `task.setup`,
 `task.await_setup`) and those that change
@@ -127,7 +127,7 @@ created its stdin pipe — the app — ends.
 - Apart from `host_id` (below), a key missing from an answer is read as
   its default, never as a sign of an older host. A method an older host
   answers `unknown_method` (`host_screen.*`, `usage.get`,
-  `session.set_nickname`, `session.resume_at`, `session.end_later`, `session.set_muted`, `privacy.status`) is shown as needing the stagent update only as
+  `session.set_nickname`, `session.resume_at`, `session.end_later`, `session.set_muted`, `session.set_groups`, `privacy.status`) is shown as needing the stagent update only as
   a safety net: such a host is older than the pin and is updated as a
   whole anyway.
 - `protocol` stays 1. Raising it would make every app already released
@@ -2743,6 +2743,7 @@ max 1 MiB.
 | `presence.set` | `{foreground}` | `{}`; the app is (not) in the foreground (see "Push notifications") |
 | `session.set_nickname` | `{id, nickname}` | `{}` — sets the session's nickname (`Session.nickname`; an empty one removes it; since 0.29.0, see "Nicknames"); `bad_request` for a line break, a control character or more than 40 characters, `not_found` for an unknown session; refused with `agent_refused` to a coding agent's process tree |
 | `session.set_muted` | `{id, muted}` | `{}` — mutes or unmutes the session (`Session.muted`; since 0.32.0, see "Muting"): a muted session raises no notification; `bad_request` for an empty id, `not_found` for an unknown session; refused with `agent_refused` to a coding agent's process tree |
+| `session.set_groups` | `{sessions: [{id, groups: [{id, name?, number?}]}]}` | `{}` — places the sessions in the groups of the desktop app's list (`Session.groups`; since 0.37.0, see "Groups"); `bad_request` for an empty id or an invalid group, and then no session moves; sessions the daemon does not list are passed over; refused with `agent_refused` to a coding agent's process tree |
 | `session.resume_at` | `{id, at?}` | `ResumeBooking` — books (again) the resume at reset of a session stopped on a limit window (`Session.limit_stop`; since 0.31.0, see "Resume at reset"); `at` (unix ms) absent: the reset and a margin; `not_found` for a session not live, `bad_request` for one with no limit stop, with no reset known and no `at`, or an `at` before the reset; refused with `agent_refused` to a coding agent's process tree |
 | `session.resume_cancel` | `{id}` | `{}` — drops the session's booking, or the result of its last one (since 0.31.0); `not_found` for an unknown session; refused with `agent_refused` to a coding agent's process tree |
 | `session.end_later` | `{id, after_ms}` | `{ends_at}` — books (again) the end of a live session `after_ms` (1 to 3600000) from now, by the host's clock; `ends_at` (unix ms) is also `Session.ends_at` (since 0.32.0, see "Closing with undo"); `bad_request` for an `after_ms` out of range, `not_found` for a session not live; refused with `agent_refused` to a coding agent's process tree |
@@ -2915,7 +2916,7 @@ The nickname is in `Session` wherever it appears: `watch`'s `sessions`,
 tells the session's holder (a holder before 0.29.0 answers without it).
 The daemon keeps the nicknames of live sessions in `state/nicknames.json`
 (`{nicknames: {<session id>: <nickname>}, auto?: [<session id>],
-named?: [<session id>], muted?: [<session id>]}`, mode 0600, written at each
+named?: [<session id>], muted?: [<session id>], groups?: {<session id>: [...]}}`, mode 0600, written at each
 change), so a session keeps its nickname across the daemon's restarts,
 a stagent update included: its holder registers again and the session
 comes back with it. When the daemon starts it keeps only the entries
@@ -2964,6 +2965,37 @@ lives and a session taken for lost registering again, dropped when it
 ends. An empty `id` is `bad_request`, a session
 the daemon does not list `not_found`; muting a muted session changes
 nothing. A stagent before 0.32.0 answers `unknown_method`.
+
+#### Groups (`session.set_groups`)
+
+(Since 0.37.0, every OS.) The desktop app lets the user gather sessions —
+agents and kept shells — into groups in its list, one inside another. Each
+host keeps, for its own sessions only, the groups around them, so that
+every desktop connected to it shows the same ones.
+
+`session.set_groups {sessions: [{id, groups}]}` → `{}`, forwarded to the
+daemon and refused with `agent_refused` to a coding agent's process tree.
+`groups` is the whole path of the session, outermost first, `[]` for none;
+each group is `{id, name?, number?}`: an `id` the app makes up (random, at
+most 64 bytes, the same in every session of the group **on every host** —
+that is how an app puts a group spanning hosts together, and no host
+learns of another's sessions), the `name` the user gave it (one line, at
+most 100 characters) and the `number` an unnamed one is called by. At most
+16 groups deep, none twice. The daemon checks nothing else: moving a group
+into another, renaming it or taking it apart is a call with the new path
+of each of its sessions. A change goes out as `session.updated` per
+session; placing one where it already is changes nothing.
+
+`Session.groups` omitted (nobody placed the session) and `[]` (the user
+took it out) differ: an app that has the session in a group of its own
+sends it in the first case and takes it out in the second.
+
+The daemon keeps the groups in `state/nicknames.json` (`groups`) like the
+nicknames: across its restarts while the session lives and a session taken
+for lost registering again, dropped when it ends. The order of the
+sessions in a group and whether it is folded stay with each desktop.
+
+A stagent before 0.37.0 answers `unknown_method` and sends no `groups`.
 
 #### Delegation requests (`delegation.*`)
 
@@ -4626,7 +4658,7 @@ not the URL), `stagent doctor`, the logs or `state/chat-messages.json`.
 (claude|codex|omp|pi|copilot|qwen|opencode|grok|antigravity|other), command[], cwd, pid,
 holder_pid, mode (passthrough|detached), attached, state (working|idle|
 waiting_input|needs_approval|exited), state_source (program|hook|terminal|activity|
-process), state_since?, title?, foreground?, foreground_cwd?, nickname?, nickname_auto?, muted?, conversation_id?, transcript_path?, last_message?,
+process), state_since?, title?, foreground?, foreground_cwd?, nickname?, nickname_auto?, muted?, groups?, conversation_id?, transcript_path?, last_message?,
 last_tool?, question?, children_working?, program?, cols, rows, started_at, last_activity_at, last_local_input_at?,
 last_input_at?, focused?, presence_file?, exit_code?, task_id?, schedule_id?,
 run_id?, relay?, limit_stop?, resume?, delegated_by?, ends_at?, ports?`.
@@ -4687,6 +4719,11 @@ and any other name for the session.
 
 `muted` (since 0.32.0) is set while the user muted the session (see
 "Muting"); omitted otherwise.
+
+`groups` (since 0.37.0) are the groups around the session in the desktop
+app's list, outermost first (see "Groups"): `[{id, name?, number?}]`. Empty
+when the user took the session out of its groups; omitted when nobody ever
+placed it, and by older daemons.
 
 `ends_at` (since 0.32.0) is when the session's booked end comes (unix
 ms, host clock; see "Closing with undo"); omitted when none.

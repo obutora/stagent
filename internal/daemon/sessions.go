@@ -202,6 +202,7 @@ func (d *Daemon) holderRegister(cs *connState, ws wire.Session) (wire.HolderRegi
 		// The nickname is the daemon's; the holder only mirrors it.
 		held := ws.Nickname
 		ws.Nickname, ws.NicknameAuto, ws.Muted = s.s.Nickname, s.s.NicknameAuto, s.s.Muted
+		ws.Groups = s.s.Groups
 		ws.LastTool = s.s.LastTool
 		ws.LimitStop, ws.Resume, ws.EndsAt = s.s.LimitStop, s.s.Resume, s.s.EndsAt
 		// The ports are the daemon's too (ports.go).
@@ -229,23 +230,29 @@ func (d *Daemon) holderRegister(cs *connState, ws wire.Session) (wire.HolderRegi
 		return res, nil
 	}
 	// A session that was taken for lost and registers again is the same
-	// session: it keeps its nickname, whether that is settled, and its
-	// muting.
+	// session: it keeps its nickname, whether that is settled, its muting
+	// and its groups.
 	held, nick := ws.Nickname, d.nicknames[ws.ID]
 	auto := nick != "" && d.autoNamed[ws.ID]
 	settled, muted := d.settled[ws.ID], d.muted[ws.ID]
+	groups := d.keptGroupsLocked(ws.ID)
 	if old := d.sessions[ws.ID]; old != nil {
 		old.stopTimers()
 		if nick == "" {
 			nick, auto = old.s.Nickname, old.s.NicknameAuto
 		}
 		settled, muted = settled || old.named, muted || old.s.Muted
+		if groups == nil && old.s.Groups != nil {
+			groups = old.s.Groups
+			d.groups[ws.ID] = *groups
+			d.saveNicknamesLocked()
+		}
 	}
 	s := &session{s: ws, holder: cs, base: ws.Harness, taskWant: ws.TaskID, cwd: cwd}
 	s.s.TaskID = d.taskOfLocked(s)
 	s.s.DelegatedBy = d.delegatedByLocked(ws.ID)
 	s.s.Nickname, s.s.NicknameAuto, s.named = nick, auto, settled || nick != ""
-	s.s.Muted, s.s.LastTool = muted, ""
+	s.s.Muted, s.s.Groups, s.s.LastTool = muted, groups, ""
 	d.storeNicknameLocked(ws.ID, nick, auto)
 	d.storeSettledLocked(ws.ID, s.named)
 	d.storeMutedLocked(ws.ID, muted)
@@ -452,11 +459,12 @@ func (d *Daemon) endLocked(s *session, exitCode int, lost, hungUp bool) {
 	s.ended = true
 	s.stopEndLater()
 	s.s.EndsAt = 0
-	// Its nickname and muting stay while it is listed, but not past a
-	// restart.
+	// Its nickname, muting and groups stay while it is listed, but not past
+	// a restart.
 	d.storeNicknameLocked(s.s.ID, "", false)
 	d.storeSettledLocked(s.s.ID, false)
 	d.storeMutedLocked(s.s.ID, false)
+	d.dropGroupsLocked(s.s.ID)
 	d.resumeSessionEndedLocked(s)
 	code := exitCode
 	s.s.ExitCode = &code
