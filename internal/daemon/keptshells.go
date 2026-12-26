@@ -39,16 +39,18 @@ const programEndedGrace = 4 * time.Second
 
 // keptShell is a live kept shell's record as agents.json keeps it.
 type keptShell struct {
-	ID        string              `json:"id"`
-	Shell     string              `json:"shell"`
-	Cwd       string              `json:"cwd"`
-	Nickname  string              `json:"nickname,omitempty"`
-	Muted     bool                `json:"muted,omitempty"`
-	TaskID    string              `json:"task_id,omitempty"`
-	StartedAt int64               `json:"started_at"`
-	EndedAt   int64               `json:"ended_at,omitempty"`
-	Reported  *wire.ProgramRecord `json:"reported,omitempty"`
-	Detected  *wire.ProgramRecord `json:"detected,omitempty"`
+	ID       string `json:"id"`
+	Shell    string `json:"shell"`
+	Cwd      string `json:"cwd"`
+	Nickname string `json:"nickname,omitempty"`
+	Muted    bool   `json:"muted,omitempty"`
+	// Groups is Session.Groups, a new pointer whenever it changes.
+	Groups    *[]wire.SessionGroup `json:"groups,omitempty"`
+	TaskID    string               `json:"task_id,omitempty"`
+	StartedAt int64                `json:"started_at"`
+	EndedAt   int64                `json:"ended_at,omitempty"`
+	Reported  *wire.ProgramRecord  `json:"reported,omitempty"`
+	Detected  *wire.ProgramRecord  `json:"detected,omitempty"`
 }
 
 type shellRec struct {
@@ -99,7 +101,8 @@ func (d *Daemon) noteShellLocked(s *session) {
 	}
 	a := r.a
 	a.ID, a.Shell, a.Nickname, a.Muted, a.TaskID, a.StartedAt, a.EndedAt = id, shell, s.s.Nickname, s.s.Muted, s.s.TaskID, s.s.StartedAt, 0
-	if a.ID != r.a.ID || a.Shell != r.a.Shell || a.Nickname != r.a.Nickname || a.Muted != r.a.Muted || a.TaskID != r.a.TaskID ||
+	a.Groups = s.s.Groups
+	if a.ID != r.a.ID || a.Shell != r.a.Shell || a.Nickname != r.a.Nickname || a.Muted != r.a.Muted || a.TaskID != r.a.TaskID || a.Groups != r.a.Groups ||
 		a.StartedAt != r.a.StartedAt || r.a.EndedAt != 0 {
 		r.a = a
 		d.saveAgentsSoonLocked()

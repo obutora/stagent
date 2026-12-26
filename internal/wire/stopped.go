@@ -60,10 +60,14 @@ type StoppedAgent struct {
 	Title          string `json:"title,omitempty"`
 	Nickname       string `json:"nickname,omitempty"`
 	Muted          bool   `json:"muted,omitempty"`
-	TaskID         string `json:"task_id,omitempty"`
-	StartedAt      int64  `json:"started_at"` // unix ms, the old session's
-	FoundAt        int64  `json:"found_at"`   // unix ms, when the daemon found it stopped
-	Reason         string `json:"reason"`     // Stopped* above
+	// Groups are the old session's (Session.Groups); the resumed one
+	// takes them over too.
+	Groups *[]SessionGroup `json:"groups,omitempty"`
+
+	TaskID    string `json:"task_id,omitempty"`
+	StartedAt int64  `json:"started_at"` // unix ms, the old session's
+	FoundAt   int64  `json:"found_at"`   // unix ms, when the daemon found it stopped
+	Reason    string `json:"reason"`     // Stopped* above
 }
 
 // StoppedUpdatedParams is the stopped.updated notification: the stopped

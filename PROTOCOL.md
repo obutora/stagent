@@ -2748,7 +2748,7 @@ max 1 MiB.
 | `presence.set` | `{foreground}` | `{}`; the app is (not) in the foreground (see "Push notifications") |
 | `session.set_nickname` | `{id, nickname}` | `{}` — sets the session's nickname (`Session.nickname`; an empty one removes it; since 0.29.0, see "Nicknames"); `bad_request` for a line break, a control character or more than 40 characters, `not_found` for an unknown session; refused with `agent_refused` to a coding agent's process tree |
 | `session.set_muted` | `{id, muted}` | `{}` — mutes or unmutes the session (`Session.muted`; since 0.32.0, see "Muting"): a muted session raises no notification; `bad_request` for an empty id, `not_found` for an unknown session; refused with `agent_refused` to a coding agent's process tree |
-| `session.set_groups` | `{sessions: [{id, groups: [{id, name?, number?}]}]}` | `{}` — places the sessions in the groups of the desktop app's list (`Session.groups`; since 0.37.0, see "Groups"); `bad_request` for an empty id or an invalid group, and then no session moves; sessions the daemon does not list are passed over; refused with `agent_refused` to a coding agent's process tree |
+| `session.set_groups` | `{sessions: [{id, groups: [{id, name?, number?, color?}]}]}` | `{}` — places the sessions in the groups the apps show them in (`Session.groups`; since 0.37.0, see "Groups"); `bad_request` for an empty id or an invalid group, and then no session moves; sessions the daemon does not list are passed over; refused with `agent_refused` to a coding agent's process tree |
 | `session.resume_at` | `{id, at?}` | `ResumeBooking` — books (again) the resume at reset of a session stopped on a limit window (`Session.limit_stop`; since 0.31.0, see "Resume at reset"); `at` (unix ms) absent: the reset and a margin; `not_found` for a session not live, `bad_request` for one with no limit stop, with no reset known and no `at`, or an `at` before the reset; refused with `agent_refused` to a coding agent's process tree |
 | `session.resume_cancel` | `{id}` | `{}` — drops the session's booking, or the result of its last one (since 0.31.0); `not_found` for an unknown session; refused with `agent_refused` to a coding agent's process tree |
 | `session.end_later` | `{id, after_ms}` | `{ends_at}` — books (again) the end of a live session `after_ms` (1 to 3600000) from now, by the host's clock; `ends_at` (unix ms) is also `Session.ends_at` (since 0.32.0, see "Closing with undo"); `bad_request` for an `after_ms` out of range, `not_found` for a session not live; refused with `agent_refused` to a coding agent's process tree |
@@ -2977,19 +2977,23 @@ nothing. A stagent before 0.32.0 answers `unknown_method`.
 
 #### Groups (`session.set_groups`)
 
-(Since 0.37.0, every OS.) The desktop app lets the user gather sessions —
-agents and kept shells — into groups in its list, one inside another. Each
-host keeps, for its own sessions only, the groups around them, so that
-every desktop connected to it shows the same ones.
+(Since 0.37.0, every OS.) The apps let the user gather sessions — agents
+and kept shells — into groups: the desktop app in its list, one inside
+another, the phone app (since 0.39.0) its tabs. Each host keeps, for its own
+sessions only, the groups around them, so that every app connected to it
+shows the same ones.
 
 `session.set_groups {sessions: [{id, groups}]}` → `{}`, forwarded to the
 daemon and refused with `agent_refused` to a coding agent's process tree.
 `groups` is the whole path of the session, outermost first, `[]` for none;
-each group is `{id, name?, number?}`: an `id` the app makes up (random, at
+each group is `{id, name?, number?, color?}`: an `id` the app makes up (random, at
 most 64 bytes, the same in every session of the group **on every host** —
 that is how an app puts a group spanning hosts together, and no host
 learns of another's sessions), the `name` the user gave it (one line, at
-most 100 characters) and the `number` an unnamed one is called by. At most
+most 100 characters), the `number` an unnamed one is called by and its
+`color` (since 0.39.0; `red`, `orange`, `yellow`, `green`, `blue`, `purple`
+or `gray`, at most 32 bytes). Left out, the color the daemon has for the
+group stays, so an app that knows none does not take it away. At most
 16 groups deep, none twice. The daemon checks nothing else: moving a group
 into another, renaming it or taking it apart is a call with the new path
 of each of its sessions. A change goes out as `session.updated` per
@@ -3001,8 +3005,13 @@ sends it in the first case and takes it out in the second.
 
 The daemon keeps the groups in `state/nicknames.json` (`groups`) like the
 nicknames: across its restarts while the session lives and a session taken
-for lost registering again, dropped when it ends. The order of the
-sessions in a group and whether it is folded stay with each desktop.
+for lost registering again, dropped when it ends. A stopped agent or shell
+keeps its session's groups (`StoppedAgent.groups`), `session.set_groups`
+moves it by that session's id, and the session that resumes or restores it
+has them from its registration on, named and colored as the live sessions in
+them have them (since 0.39.0). The
+order of the sessions in a group and whether it is folded stay with each
+device.
 
 A stagent before 0.37.0 answers `unknown_method` and sends no `groups`.
 
@@ -4796,8 +4805,8 @@ and any other name for the session.
 `muted` (since 0.32.0) is set while the user muted the session (see
 "Muting"); omitted otherwise.
 
-`groups` (since 0.37.0) are the groups around the session in the desktop
-app's list, outermost first (see "Groups"): `[{id, name?, number?}]`. Empty
+`groups` (since 0.37.0) are the groups around the session, outermost first
+(see "Groups"): `[{id, name?, number?, color?}]`. Empty
 when the user took the session out of its groups; omitted when nobody ever
 placed it, and by older daemons.
 
@@ -5160,7 +5169,7 @@ character, a right-to-left override for one.
 
 `StoppedAgent` (since 0.21.0): `id` (the old session's), `harness
 (claude|codex|omp|pi|copilot|qwen|opencode|grok|antigravity)`, `conversation_id`, `cwd`, `title?`, `nickname?` (since 0.29.0: its session's, see "Nicknames"),
-`muted?` (since 0.32.0: its session's, see "Muting"), `task_id?`, `started_at` (the old session's), `found_at` (when the daemon
+`muted?` (since 0.32.0: its session's, see "Muting"), `groups?` (since 0.39.0: its session's, see "Groups"), `task_id?`, `started_at` (the old session's), `found_at` (when the daemon
 found it stopped; unix ms, host clock), `reason (reboot|lost)`: `reboot` —
 the host restarted under it; `lost` — its holder went away otherwise (see
 "Stopped agents").

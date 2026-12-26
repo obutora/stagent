@@ -57,9 +57,12 @@ type runningAgent struct {
 	Title          string `json:"title,omitempty"`
 	Nickname       string `json:"nickname,omitempty"`
 	Muted          bool   `json:"muted,omitempty"`
-	TaskID         string `json:"task_id,omitempty"`
-	StartedAt      int64  `json:"started_at"`
-	EndedAt        int64  `json:"ended_at,omitempty"`
+	// Groups is Session.Groups, a new pointer whenever it changes.
+	Groups *[]wire.SessionGroup `json:"groups,omitempty"`
+
+	TaskID    string `json:"task_id,omitempty"`
+	StartedAt int64  `json:"started_at"`
+	EndedAt   int64  `json:"ended_at,omitempty"`
 }
 
 type agentRec struct {
@@ -204,7 +207,7 @@ func (d *Daemon) restoreAgents() {
 func stoppedOf(a runningAgent, reason string, now int64) wire.StoppedAgent {
 	return wire.StoppedAgent{
 		ID: a.ID, Harness: a.Harness, ConversationID: a.ConversationID, Cwd: a.Cwd,
-		Title: a.Title, Nickname: a.Nickname, Muted: a.Muted, TaskID: a.TaskID, StartedAt: a.StartedAt, FoundAt: now, Reason: reason,
+		Title: a.Title, Nickname: a.Nickname, Muted: a.Muted, Groups: a.Groups, TaskID: a.TaskID, StartedAt: a.StartedAt, FoundAt: now, Reason: reason,
 	}
 }
 
@@ -319,7 +322,7 @@ func (d *Daemon) noteAgentLocked(s *session) {
 	if !s.ended && s.s.RunID == "" && harness.Known(s.s.Harness) && s.s.ConversationID != "" {
 		a := runningAgent{
 			ID: id, Harness: s.s.Harness, ConversationID: s.s.ConversationID, Cwd: s.s.Cwd,
-			Title: s.s.Title, Nickname: s.s.Nickname, Muted: s.s.Muted, TaskID: s.s.TaskID, StartedAt: s.s.StartedAt,
+			Title: s.s.Title, Nickname: s.s.Nickname, Muted: s.s.Muted, Groups: s.s.Groups, TaskID: s.s.TaskID, StartedAt: s.s.StartedAt,
 		}
 		if r == nil {
 			r = &agentRec{}
@@ -367,7 +370,7 @@ func (d *Daemon) noteAgentLocked(s *session) {
 // returns to the shell once the agent is gone). A stopped agent of its id
 // (its holder was taken for gone) is running after all, and the stopped
 // agent a stopped.resume claimed for it is continued; the session takes
-// over the nickname of either when it has none.
+// over the nickname and the groups of either when it has none.
 func (d *Daemon) adoptAgentLocked(s *session) {
 	if !stoppedServed {
 		return
@@ -412,14 +415,17 @@ func (d *Daemon) adoptAgentLocked(s *session) {
 	}
 }
 
-// takeOverLocked gives s the muting of stopped agent or shell id, and its
-// nickname when s has none.
+// takeOverLocked gives s the muting of stopped agent or shell id, its
+// nickname when s has none and its groups when nobody placed s.
 func (d *Daemon) takeOverLocked(s *session, id string) {
 	nick, muted := "", false
 	if i := slices.IndexFunc(d.stopped, func(st wire.StoppedAgent) bool { return st.ID == id }); i >= 0 {
 		nick, muted = d.stopped[i].Nickname, d.stopped[i].Muted
 	} else if i := slices.IndexFunc(d.stoppedShells, func(st stoppedShell) bool { return st.ID == id }); i >= 0 {
 		nick, muted = d.stoppedShells[i].Nickname, d.stoppedShells[i].Muted
+	}
+	if had := d.stoppedGroupsLocked(id); had != nil && *had != nil && s.s.Groups == nil {
+		d.takeOverGroupsLocked(s, **had)
 	}
 	if muted && !s.s.Muted {
 		s.s.Muted = true

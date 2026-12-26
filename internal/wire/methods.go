@@ -43,8 +43,8 @@ const (
 	// (SessionMutedParams → {}): a muted session raises no notification;
 	// refused to coding agents' process trees.
 	MethodSessionSetMuted = "session.set_muted"
-	// session.set_groups (since 0.37.0) places sessions in the groups of
-	// the desktop app's list (SessionSetGroupsParams → {}); refused to
+	// session.set_groups (since 0.37.0) places sessions in the groups the
+	// apps show them in (SessionSetGroupsParams → {}); refused to
 	// coding agents' process trees.
 	MethodSessionSetGroups = "session.set_groups"
 	// browser.open (since 0.32.0; `stagent open`) sends a URL for the

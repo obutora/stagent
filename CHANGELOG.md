@@ -3,6 +3,19 @@
 Each release's section is its GitHub release notes (`scripts/release.sh`
 publishes it with the binaries).
 
+## 0.39.0
+
+### Added
+
+- The groups of `session.set_groups` have a color (`color`), and the phone
+  app reads and writes the same groups as SSH Term Desktop: its tab groups
+  are kept on the host.
+
+### Fixed
+
+- An agent resumed after it stopped, and a shell restored after a reboot,
+  are in their groups again.
+
 ## 0.38.0
 
 ### Added
