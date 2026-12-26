@@ -3,6 +3,15 @@
 Each release's section is its GitHub release notes (`scripts/release.sh`
 publishes it with the binaries).
 
+## 0.39.1
+
+### Fixed
+
+- A kept session no longer crashes when its program sets a scroll region
+  larger than the screen, for example with output written just before the
+  window shrank (reported with a fix by @yu-min3 in obutora/stagent#3).
+  A bottom or right margin past the screen now ends at its edge.
+
 ## 0.39.0
 
 ### Added

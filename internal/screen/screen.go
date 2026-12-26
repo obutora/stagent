@@ -346,8 +346,8 @@ func (s *Screen) AppCursorKeys() bool {
 
 // Close stops the reply drain. The screen stays readable.
 func (s *Screen) Close() {
-	// Closing the pipe writer (not emu.Close) ends the drain goroutine
-	// without racing on the emulator's own closed flag.
+	// Closing the pipe writer (not emu.Close) ends the drain goroutine and
+	// leaves the emulator open for Write.
 	if pw, ok := s.emu.InputPipe().(*io.PipeWriter); ok {
 		pw.CloseWithError(io.EOF)
 	}
