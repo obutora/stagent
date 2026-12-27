@@ -7,19 +7,19 @@ import (
 	"testing"
 	"time"
 
+	"charm.land/cvt"
 	"github.com/charmbracelet/x/ansi"
-	"github.com/charmbracelet/x/vt"
 )
 
 // client is a fresh emulator standing in for the app's terminal.
 type client struct {
-	emu *vt.Emulator
+	emu *cvt.Emulator
 	in  internals
 }
 
 func newClient(t *testing.T, cols, rows int) *client {
 	t.Helper()
-	e := vt.NewEmulator(cols, rows)
+	e := cvt.NewEmulator(cols, rows)
 	go func() { // a real terminal answers queries; drop them
 		buf := make([]byte, 256)
 		for {
@@ -30,7 +30,7 @@ func newClient(t *testing.T, cols, rows int) *client {
 	}()
 	in, ok := reach(e)
 	if !ok {
-		t.Fatal("vt internals not reachable")
+		t.Fatal("cvt internals not reachable")
 	}
 	return &client{emu: e, in: in}
 }
@@ -236,7 +236,7 @@ func clientModes(t *testing.T, snapshot []byte) map[int]bool {
 	c := newClient(t, 20, 5)
 	c.write([]byte("\x1b[?1004h\x1b[?1015h\x1b[?9h\x1b[?1l")) // left by an earlier program
 	modes := map[int]bool{}
-	c.emu.SetCallbacks(vt.Callbacks{
+	c.emu.SetCallbacks(cvt.Callbacks{
 		EnableMode:  func(m ansi.Mode) { modes[m.Mode()] = true },
 		DisableMode: func(m ansi.Mode) { modes[m.Mode()] = false },
 	})
@@ -359,7 +359,7 @@ func TestNoEmulatorScrollbackAccumulates(t *testing.T) {
 	s := New(20, 5, nil)
 	defer s.Close()
 	if !s.in.ok() {
-		t.Fatal("vt internals not reachable: emulator scrollback cannot be disabled")
+		t.Fatal("cvt internals not reachable")
 	}
 	var out strings.Builder
 	for i := range 200 {

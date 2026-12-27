@@ -2560,9 +2560,10 @@ marks (OSC 133 `A`, `B`, `C`, `D ; <exit code>`, since 0.32.0) the main
 screen's lines carry, at the cells they were written at, so a client that
 keeps marks knows the prompts on the screen as well as those in the
 scrollback, whose raw bytes carry them. The holder follows a mark as its
-line scrolls up and forgets it once the line leaves the screen; erasing
-the display (`CSI J`) forgets those of the lines it clears, a full reset
-all of them, and marks written on the alternate screen are ignored.
+line scrolls up or rewraps to a new size and forgets it once the line
+leaves the screen; erasing the display (`CSI J`) forgets those of the
+lines it clears, a full reset all of them, and marks written on the
+alternate screen are ignored.
 
 Stream positions (`persist`, raw mode). Every byte the program writes has a
 position in the session's output stream, the same offsets as
@@ -2585,11 +2586,14 @@ where it stopped, scrollback included. Otherwise `resumed` is false and
 the first `output` is the usual `reset: true` snapshot. Absent `since`
 never resumes. Screen mode ignores `since` and its frames carry no `end`.
 
-Terminal queries (DA, CPR, DECRQM, OSC 10/11/12/4 colour queries, …) the
+Terminal queries (DA, CPR, DECRQM, OSC 10/11/12 colour queries, …) the
 program sends are answered by the holder's emulator whenever the session
 has no local terminal (detached, or passthrough after a handoff); in a
-passthrough session the local terminal answers them. Attached clients must
-not answer queries themselves: their replies would arrive as typed input.
+passthrough session the local terminal answers them. Queries for what the
+clients' terminals do not have or the holder does not know (Sixel, the
+Kitty keyboard protocol, XTVERSION, the OSC 4 palette, …) get no answer.
+Attached clients must not answer queries themselves: their replies would
+arrive as typed input.
 
 Sizes in pixels and images. A client whose terminal shows Kitty graphics
 sends its text area in pixels with `session.resize`: `width_px` = `cols` ×

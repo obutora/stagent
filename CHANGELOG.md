@@ -3,6 +3,20 @@
 Each release's section is its GitHub release notes (`scripts/release.sh`
 publishes it with the binaries).
 
+## 0.40.0
+
+### Changed
+
+- The screen of a kept session rewraps its text when its size changes, as
+  the apps' terminals do. Reopening a session after the keyboard came up or
+  the phone was turned no longer shows long lines cut off or the prompt
+  missing.
+
+### Fixed
+
+- A wide character (Japanese, emoji) that does not fit at the end of a line
+  goes to the next one in a kept session's screen; it was lost before.
+
 ## 0.39.1
 
 ### Fixed

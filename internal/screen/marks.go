@@ -2,10 +2,12 @@ package screen
 
 import (
 	"bytes"
+	"slices"
 	"strconv"
+	"strings"
 
+	uv "github.com/charmbracelet/ultraviolet"
 	"github.com/charmbracelet/x/ansi"
-	"github.com/charmbracelet/x/vt"
 )
 
 // Prompt marks (OSC 133, the shell's FinalTerm marks: A a prompt starts, B
@@ -13,12 +15,12 @@ import (
 // remembers where on the main screen each was written and writes them
 // again into a raw snapshot, so that a client attaching later knows the
 // prompts on the screen as well as those in the scrollback (whose raw
-// bytes carry them). A mark follows its line as the screen scrolls up and
-// goes once the line leaves the screen; erasing the display drops the
-// marks of the lines it clears, a full reset all of them. Lines moved by
-// insert/delete line elsewhere than at the top of the screen keep their
-// marks where they were. Marks written on the alternate screen are not
-// the shell's and are ignored.
+// bytes carry them). A mark follows its line as the screen scrolls up or
+// rewraps to a new size and goes once the line leaves the screen; erasing
+// the display drops the marks of the lines it clears, a full reset all of
+// them. Lines moved by insert/delete line elsewhere than at the top of the
+// screen keep their marks where they were. Marks written on the alternate
+// screen are not the shell's and are ignored.
 
 // promptMark is one mark: its kind ('A' 'B' 'C' 'D'), the cell it was
 // written at and D's exit code ("" none). row counts from the top of the
@@ -29,10 +31,6 @@ type promptMark struct {
 	exit     string
 	base     int
 }
-
-// scrollCount is the maximum the line counter holds: more lines than one
-// Write can scroll (a 32 KiB chunk holds at most that many line feeds).
-const scrollCount = 1 << 20
 
 // markHandler records an OSC 133 mark (s.mu held, inside emu.Write).
 func (s *Screen) markHandler(data []byte) bool {
@@ -49,14 +47,8 @@ func (s *Screen) markHandler(data []byte) bool {
 		}
 	}
 	m.col, m.row = s.in.main().CursorPosition()
-	if s.scrolled == nil {
-		// Count the lines that scroll off from now on (only while marks
-		// are on the screen: the counter copies each line).
-		s.scrolled = vt.NewScrollback(scrollCount)
-		s.in.main().SetScrollback(s.scrolled)
-	}
 	s.settleMarks()
-	m.base = s.scrolled.Len()
+	m.base = s.scrolled
 	kept := s.marks[:0]
 	for _, o := range s.marks {
 		if o.row != m.row || o.kind != m.kind {
@@ -91,14 +83,10 @@ func (s *Screen) eraseHandler(params ansi.Params) bool {
 // settleMarks moves the marks up by the lines scrolled off since they were
 // placed and drops those that left the screen.
 func (s *Screen) settleMarks() {
-	if s.scrolled == nil {
-		return
-	}
-	n := s.scrolled.Len()
 	kept := s.marks[:0]
 	for _, m := range s.marks {
-		m.row -= n - m.base
-		m.base = n
+		m.row -= s.scrolled - m.base
+		m.base = s.scrolled
 		if m.row >= 0 {
 			kept = append(kept, m)
 		}
@@ -106,31 +94,65 @@ func (s *Screen) settleMarks() {
 	s.marks = kept
 }
 
-// endMarks settles the marks after a Write: the counter starts again from
-// 0, and stops while no mark is left.
+// endMarks settles the marks after a Write: the counter starts again from 0.
 func (s *Screen) endMarks() {
-	if s.scrolled == nil {
-		return
-	}
 	s.settleMarks()
 	for i := range s.marks {
 		s.marks[i].base = 0
 	}
-	clear(s.scrolled.Lines()) // let the copied lines go
-	s.scrolled.Clear()
-	if len(s.marks) == 0 {
-		s.in.main().SetScrollback(nil)
-		s.scrolled = nil
-	}
+	s.scrolled = 0
 }
 
-// fitMarks drops the marks below a screen that got shorter (it keeps its
-// top lines) and moves those right of a narrower one to its last column.
-func (s *Screen) fitMarks() {
+// carryMarks runs resize, which rewraps the main screen, and moves the marks
+// with the text they are at. The emulator does not say where a cell went, so
+// each mark's cell (the last one with text before it, when it is past the
+// text of its row) is tagged through its link parameters meanwhile.
+func (s *Screen) carryMarks(resize func()) {
+	if len(s.marks) == 0 {
+		resize()
+		s.scrolled = 0
+		return
+	}
+	const tag = "\x00mark"
+	type cell struct {
+		at     uv.Position
+		params string // the cell's own link parameters
+		moved  bool
+	}
+	main := s.in.main()
+	cells := make([]cell, 0, len(s.marks))
+	cellOf := make([]int, len(s.marks)) // index in cells
+	past := make([]int, len(s.marks))   // columns from the cell to the mark
+	for i, m := range s.marks {
+		at := uv.Pos(max(lastCell(main, m.row, m.col+1), 0), m.row)
+		past[i] = m.col - at.X
+		cellOf[i] = slices.IndexFunc(cells, func(c cell) bool { return c.at == at })
+		if cellOf[i] < 0 {
+			cellOf[i] = len(cells)
+			c := *main.CellAt(at.X, at.Y)
+			cells = append(cells, cell{at: at, params: c.Link.Params})
+			c.Link.Params = tag + strconv.Itoa(cellOf[i])
+			main.SetCell(at.X, at.Y, &c) // in place, a blank row would not be carried
+		}
+	}
+	resize()
+	s.scrolled = 0
+	for y := range s.rows {
+		for x := range s.cols {
+			c := main.CellAt(x, y)
+			n, ok := strings.CutPrefix(c.Link.Params, tag)
+			if !ok {
+				continue
+			}
+			i, _ := strconv.Atoi(n)
+			c.Link.Params = cells[i].params
+			cells[i].at, cells[i].moved = uv.Pos(x, y), true
+		}
+	}
 	kept := s.marks[:0]
-	for _, m := range s.marks {
-		if m.row < s.rows {
-			m.col = min(m.col, s.cols-1)
+	for i, m := range s.marks {
+		if c := cells[cellOf[i]]; c.moved {
+			m.row, m.col = c.at.Y, min(c.at.X+past[i], s.cols-1)
 			kept = append(kept, m)
 		}
 	}

@@ -15,7 +15,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/charmbracelet/x/vt"
+	"charm.land/cvt"
 
 	"github.com/obutora/stagent/internal/ipc"
 	"github.com/obutora/stagent/internal/wire"
@@ -157,7 +157,7 @@ func TestScreenModeCoalescesUpdates(t *testing.T) {
 	if err := c.call(t, wire.MethodSessionAttach, wire.AttachParams{ID: id, Mode: wire.AttachScreen, FPS: 5}, nil); err != nil {
 		t.Fatal(err)
 	}
-	client := vt.NewEmulator(40, 6)
+	client := cvt.NewEmulator(40, 6)
 	go io.Copy(io.Discard, client) // replies of the client-side emulator
 	frames := 0
 	c.call(t, wire.MethodSessionInput, wire.InputParams{ID: id, Submit: true}, nil)

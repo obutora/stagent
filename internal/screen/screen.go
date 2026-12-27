@@ -1,5 +1,5 @@
 // Package screen keeps the visible terminal screen of a session in a VT
-// emulator (charmbracelet/x/vt) and renders it for attached clients: a full
+// emulator (charm.land/cvt) and renders it for attached clients: a full
 // ANSI snapshot to resynchronize a client, and per-client diffs that redraw
 // only the rows changed since that client's previous frame.
 //
@@ -9,14 +9,13 @@ package screen
 
 import (
 	"bytes"
-	"fmt"
 	"io"
 	"sync"
 	"sync/atomic"
 
+	"charm.land/cvt"
 	uv "github.com/charmbracelet/ultraviolet"
 	"github.com/charmbracelet/x/ansi"
-	"github.com/charmbracelet/x/vt"
 )
 
 // Size limits. Both screens (main and alternate) hold one cell struct per
@@ -48,16 +47,16 @@ func ClampSize(cols, rows int) (int, int) {
 // concurrent use.
 type Screen struct {
 	mu         sync.Mutex
-	emu        *vt.Emulator
+	emu        *cvt.Emulator
 	in         internals
 	cols, rows int
 
 	// State tracked through emulator callbacks (title: through guard).
-	title        string
-	input        uint16 // bit i: inputModes[i] is set
-	win32Input   bool   // DECSET 9001, see Win32InputMode
-	noAutowrap   bool
-	cursorHidden bool
+	title      string
+	input      uint16 // bit i: inputModes[i] is set
+	win32Input bool   // DECSET 9001, see Win32InputMode
+	noAutowrap bool
+	syncOutput bool // DECSET 2026, see modeHandler
 
 	respond atomic.Pointer[func([]byte)] // see SetResponder
 
@@ -78,23 +77,12 @@ type Screen struct {
 	guard stringGuard // keeps UTF-8 OSC/DCS payloads away from the parser
 	buf   []byte      // scratch for filtered output
 
-	reseed bool // RIS dropped knownModes; written again after the Write
-
 	// marks are the prompt marks (OSC 133) on the main screen, in the order
 	// they came (marks.go); scrolled counts the main screen's lines that
-	// scroll off while any is there (nil otherwise).
+	// scrolled off during the Write in progress.
 	marks    []promptMark
-	scrolled *vt.Scrollback
+	scrolled int
 }
-
-// knownModes makes the emulator track modes vt does not list, so that its
-// DECRQM replies (sent to the program while no local terminal answers) say
-// they are supported. ?2026 is synchronized output: vt ignores it, but the
-// raw stream carries it to the client terminal, which honours it. Reported
-// as not recognised, omp drew its whole-transcript redraw on every resize
-// (500+ KB) without it, and the app painted that redraw as it arrived,
-// racing from the top of the transcript to its end.
-const knownModes = "\x1b[?2026l"
 
 // inputModes are the DEC private modes that change what a terminal sends as
 // input: cursor key form, mouse tracking and its encodings, focus events and
@@ -118,29 +106,28 @@ var inputModes = [...]ansi.DECMode{
 // and must not call into the Screen.
 func New(cols, rows int, respond func([]byte)) *Screen {
 	cols, rows = ClampSize(cols, rows)
-	e := vt.NewEmulator(cols, rows)
+	e := cvt.NewEmulator(cols, rows)
 	s := &Screen{emu: e, cols: cols, rows: rows, rowVer: make([]uint64, rows)}
 	if in, ok := reach(e); ok {
 		s.in = in
-		in.scrs[0].SetScrollback(nil)
-		in.scrs[1].SetScrollback(nil)
 		in.parser.SetDataSize(parserDataSize)
-	} else {
-		e.SetScrollbackSize(1)
 	}
-	e.Write([]byte(knownModes)) // before the callbacks: no mode effects
+	// Scrollback is on disk: the lines that scroll off are only counted.
+	e.SetScrollbackSize(1)
+	e.Scrollback().SetSink(func(uv.Line) { s.scrolled++ })
+	e.SetCellSize(0, 0) // in-band resize reports (?2048) carry no pixels
 	s.SetResponder(respond)
 	s.guard.onTitle = func(t string) { s.title = t } // runs inside Write, s.mu held
 	// Callbacks run inside emu.Write, i.e. with s.mu held.
-	e.SetCallbacks(vt.Callbacks{
-		AltScreen:        func(bool) { s.full = true },
-		CursorVisibility: func(visible bool) { s.cursorHidden = !visible },
-		EnableMode:       func(m ansi.Mode) { s.setMode(m, true) },
-		DisableMode:      func(m ansi.Mode) { s.setMode(m, false) },
+	e.SetCallbacks(cvt.Callbacks{
+		AltScreen:   func(bool) { s.full = true },
+		EnableMode:  func(m ansi.Mode) { s.setMode(m, true) },
+		DisableMode: func(m ansi.Mode) { s.setMode(m, false) },
 	})
-	// Answered while the size has pixels; the emulator knows neither. Like
-	// its own replies, theirs go into its reply pipe while it parses, so
-	// the answers keep the order of the queries.
+	// Answered while the size has pixels, instead of by the emulator, which
+	// would keep the images. Like its own replies, this one goes into its
+	// reply pipe while it parses, so the answers keep the order of the
+	// queries.
 	e.RegisterApcHandler(func(data []byte) bool {
 		if len(data) == 0 || data[0] != 'G' {
 			return false
@@ -150,21 +137,21 @@ func New(cols, rows int, respond func([]byte)) *Screen {
 		}
 		return true
 	})
-	e.RegisterCsiHandler('t', s.windowOp)
+	s.answerAsTheClients()
 	if s.in.ok() {
-		// Marks need the main screen's line counter.
+		// Marks are placed on the main screen.
 		e.RegisterOscHandler(133, s.markHandler)
 		e.RegisterCsiHandler('J', s.eraseHandler)
 	}
 	// RIS clears both screens and drops their touched lists; the default
-	// handler still runs (false = not handled) and resets the modes vt
+	// handler still runs (false = not handled) and resets the modes cvt
 	// knows through DisableMode, but not the mouse encodings it does not
 	// track (?1005, ?1015).
 	e.RegisterEscHandler('c', func() bool {
 		s.full = true
 		s.input = 0
 		s.win32Input = false
-		s.reseed = true
+		s.syncOutput = false
 		s.dropMarks()
 		return false
 	})
@@ -192,25 +179,6 @@ func (s *Screen) SetCellSize(width, height int) {
 	s.mu.Lock()
 	s.cellW, s.cellH = width, height
 	s.mu.Unlock()
-}
-
-// windowOp answers the XTWINOPS pixel size reports while the cell size is
-// known: CSI 14 t (the text area) and CSI 16 t (a cell). s.mu held.
-func (s *Screen) windowOp(params ansi.Params) bool {
-	op, _, _ := params.Param(0, 0)
-	switch op {
-	case 14:
-		if s.cellW > 0 {
-			s.reply(fmt.Appendf(nil, "\x1b[4;%d;%dt", s.cellH*s.rows, s.cellW*s.cols))
-		}
-	case 16:
-		if s.cellW > 0 {
-			s.reply(fmt.Appendf(nil, "\x1b[6;%d;%dt", s.cellH, s.cellW))
-		}
-	default:
-		return false
-	}
-	return true
 }
 
 // reply writes b to the emulator's reply pipe, behind its own replies so
@@ -286,10 +254,6 @@ func (s *Screen) Write(p []byte) {
 	if len(s.buf) > 0 {
 		s.emu.Write(s.buf)
 	}
-	if s.reseed {
-		s.reseed = false
-		s.emu.Write([]byte(knownModes))
-	}
 	if cap(s.buf) > 64<<10 {
 		s.buf = nil // do not pin a burst-sized buffer
 	}
@@ -298,7 +262,10 @@ func (s *Screen) Write(p []byte) {
 }
 
 // Resize changes the screen size (clamped with ClampSize) and returns the
-// size in effect.
+// size in effect. The main screen rewraps its text, as the clients' terminals
+// do; lines that no longer fit leave at the top. They do not come back when
+// the screen grows again (the clients take them from their scrollback): the
+// blank rows are at the bottom.
 func (s *Screen) Resize(cols, rows int) (int, int) {
 	cols, rows = ClampSize(cols, rows)
 	s.mu.Lock()
@@ -306,10 +273,9 @@ func (s *Screen) Resize(cols, rows int) (int, int) {
 	if cols == s.cols && rows == s.rows {
 		return cols, rows
 	}
-	s.emu.Resize(cols, rows)
 	s.cols, s.rows = cols, rows
+	s.carryMarks(func() { s.emu.Resize(cols, rows) })
 	s.rowVer = make([]uint64, rows)
-	s.fitMarks()
 	s.full = true
 	s.collect()
 	return cols, rows
@@ -407,5 +373,5 @@ func (s *Screen) cursor() cursorState {
 		return cursorState{x: c.X, y: c.Y, hidden: c.Hidden, pen: c.Pen, top: r.Min.Y, bottom: r.Max.Y}
 	}
 	p := s.emu.CursorPosition()
-	return cursorState{x: p.X, y: p.Y, hidden: s.cursorHidden, top: 0, bottom: s.rows}
+	return cursorState{x: p.X, y: p.Y, hidden: s.emu.CursorHidden(), top: 0, bottom: s.rows}
 }

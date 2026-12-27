@@ -3,10 +3,10 @@ module github.com/obutora/stagent
 go 1.26.0
 
 require (
+	charm.land/cvt v1.1.0
 	github.com/Microsoft/go-winio v0.6.2
-	github.com/charmbracelet/ultraviolet v0.0.0-20260929091141-666ce5eec9fc
-	github.com/charmbracelet/x/ansi v0.11.8
-	github.com/charmbracelet/x/vt v0.1.2
+	github.com/charmbracelet/ultraviolet v0.0.0-20261216112014-4a8c41abade1
+	github.com/charmbracelet/x/ansi v0.12.1
 	github.com/coder/websocket v1.8.15
 	github.com/creack/pty v1.1.24
 	github.com/ebitengine/purego v0.11.1

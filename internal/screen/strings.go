@@ -18,8 +18,13 @@ import (
 // Other strings with only ASCII payloads (colour queries, OSC 8 hyperlinks,
 // DECRQSS, …) are forwarded unchanged, so the emulator still answers and
 // renders them.
+//
+// The 8-bit DCS (a byte 0x90 outside a character) is dropped: the clients read
+// UTF-8 and know none, and the emulator would gather a Sixel image that
+// starts with it without the limit below.
 type stringGuard struct {
 	state   guardState
+	cont    int  // continuation bytes the character in progress still needs
 	intro   byte // ']' 'P' '_' '^' 'X'
 	payload []byte
 	over    bool // payload exceeded maxStringPayload; drop it
@@ -45,8 +50,22 @@ func (g *stringGuard) filter(out, p []byte) []byte {
 		switch g.state {
 		case guardGround:
 			if b == 0x1b {
-				g.state = guardEsc
+				g.state, g.cont = guardEsc, 0
 				continue
+			}
+			switch {
+			case g.cont > 0 && b&0xc0 == 0x80:
+				g.cont--
+			case b == 0x90:
+				continue
+			case b >= 0xf0:
+				g.cont = 3
+			case b >= 0xe0:
+				g.cont = 2
+			case b >= 0xc0:
+				g.cont = 1
+			default:
+				g.cont = 0
 			}
 			out = append(out, b)
 		case guardEsc:
