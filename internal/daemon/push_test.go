@@ -342,11 +342,43 @@ func TestNotifyLangAndReasonsConfig(t *testing.T) {
 	for _, patch := range []string{
 		`{"notify": {"lang": "fr"}}`,
 		`{"notify": {"reasons": {"exited": "sometimes"}}}`,
+		`{"notify": {"content": "some"}}`,
 	} {
 		var we *wire.Error
 		err := watcher.Call(t.Context(), wire.MethodConfigSet, wire.ConfigSetParams{Config: json.RawMessage(patch)}, nil)
 		if !errors.As(err, &we) || we.Code != wire.ErrBadRequest {
 			t.Errorf("config.set %s: %v, want bad_request", patch, err)
+		}
+	}
+}
+
+// notify.content says what a push carries; the in-app notification keeps
+// everything. Unset it is full, which config.get shows: how an app tells a
+// stagent that knows the key from one that keeps it unread.
+func TestNotifyContent(t *testing.T) {
+	e, reqs := pushEnv(t, nil, Options{})
+	watcher, events := e.client()
+	call(t, watcher, wire.MethodWatch, wire.WatchParams{}, nil)
+	var res wire.ConfigResult
+	call(t, watcher, wire.MethodConfigGet, nil, &res)
+	if res.Config.Notify.Content != wire.ContentFull {
+		t.Fatalf("content %q by default", res.Config.Notify.Content)
+	}
+	for _, c := range []struct{ id, content, title, body string }{
+		{"00000000000000c1", wire.ContentFull, "box · claude · proj", "Needs approval: Bash"},
+		{"00000000000000c2", wire.ContentProject, "box · claude · proj", "Needs approval"},
+		{"00000000000000c3", wire.ContentMinimal, "SSH Term", "Needs approval"},
+	} {
+		patch, _ := json.Marshal(map[string]any{"notify": map[string]any{"content": c.content}})
+		call(t, watcher, wire.MethodConfigSet, wire.ConfigSetParams{Config: patch}, nil)
+		e.register(testSession(c.id))
+		e.hookAsync(wire.HookEventParams{Harness: wire.HarnessClaude, Event: "PermissionRequest", SessionID: c.id, Payload: json.RawMessage(`{"tool_name":"Bash","tool_input":{"command":"curl -H s3cr3t"}}`)})
+		m := await(t, events, "in-app notification", notificationWith(reasonNeedsApproval))
+		if _, n := decodeEvent[wire.NotificationData](t, m); n.Title != "claude · proj" || n.Body != "Needs approval: Bash" {
+			t.Errorf("%s: in-app notification %+v", c.content, n)
+		}
+		if r := wantPush(t, reqs, c.content, c.id, c.body); r.title != c.title {
+			t.Errorf("%s: titled %q, want %q", c.content, r.title, c.title)
 		}
 	}
 }

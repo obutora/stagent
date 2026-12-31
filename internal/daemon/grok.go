@@ -1,5 +1,7 @@
 package daemon
 
+import "github.com/obutora/stagent/internal/wire"
+
 // grokDaemon: Grok Build sends Claude Code's hooks (beside events of its
 // own, of which stagent installs StopCancelled), with three differences.
 //
@@ -15,4 +17,12 @@ package daemon
 //     with StopCancelled instead of Stop.
 //   - It sends Stop again when it exits (reason shutdown), which the hook
 //     drops (hook/grok.go).
-var grokDaemon = daemonHarness{watchPrompt: true, checkHook: hookPreToolUse}
+var grokDaemon = daemonHarness{
+	watchPrompt: true,
+	checkHook:   hookPreToolUse,
+	// auto is left to its classifier.
+	modes: map[string]string{
+		"default": wire.PermissionRead, "plan": wire.PermissionRead,
+		"bypassPermissions": wire.PermissionAll,
+	},
+}

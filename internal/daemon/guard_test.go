@@ -84,6 +84,8 @@ func TestAgentRefusedMethods(t *testing.T) {
 		{wire.MethodSessionEndCancel, wire.SessionRef{ID: "0123456789abcdef"}},
 		{wire.MethodSessionSetMuted, wire.SessionMutedParams{ID: "0123456789abcdef", Muted: true}},
 		{wire.MethodSessionSetGroups, wire.SessionSetGroupsParams{Sessions: []wire.SessionPlace{{ID: "0123456789abcdef"}}}},
+		{wire.MethodSessionRestorePreview, wire.RestoreParams{ID: "0123456789abcdef", Turn: 1}},
+		{wire.MethodSessionRestore, wire.RestoreParams{ID: "0123456789abcdef", Turn: 1}},
 		{wire.MethodBrowserOpen, wire.BrowserOpenParams{URL: "https://example.com/"}},
 	} {
 		if err := do(m.method, m.params); errCode(err) != wire.ErrAgentRefused {
@@ -96,6 +98,7 @@ func TestAgentRefusedMethods(t *testing.T) {
 		{wire.MethodApprovalsList, nil},
 		{wire.MethodConfigGet, nil},
 		{wire.MethodDaemonStatus, nil},
+		{wire.MethodSessionTimeline, wire.SessionRef{ID: "0123456789abcdef"}},
 		{wire.MethodConversationsList, wire.ConversationsListParams{}},
 		{wire.MethodUsageGet, wire.UsageGetParams{TZ: "UTC"}},
 		// What `stagent statusline claude` sends, under claude.

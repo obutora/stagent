@@ -3,6 +3,7 @@ package install
 import (
 	"encoding/json"
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	"github.com/obutora/stagent/internal/wire"
@@ -18,9 +19,11 @@ import (
 //
 // The plugin turns OpenCode's events into Claude Code's hook events and
 // runs `stagent hook opencode <event>` for each, one after the other so
-// the daemon gets them in order, without OpenCode waiting on them (OpenCode
-// waits on its own hooks, so the plugin hooks into none; it only reads the
-// event stream). It also has the hook read the session again (the
+// the daemon gets them in order, without OpenCode waiting on them: it reads
+// the event stream. Its one hook into OpenCode, which waits on its hooks,
+// is the one before a tool runs: the first tool of a turn waits for the
+// hook of the prompt, by whose end the daemon has recorded the files before
+// the turn. It also has the hook read the session again (the
 // pseudo-event Transcript: `opencode session export`, which stagent keeps
 // as the session's transcript, transcript/opencode.go) when a step of the
 // conversation was written, at most one such read waiting per session.
@@ -105,7 +108,7 @@ func openCodePluginSource(bin string) string {
 //
 // The texts of the reply being written (session.text.delta, one text per
 // ordinal) go to its draft (extensionDraft), not through a hook.
-const openCodePlugin = extensionMarker + `
+var openCodePlugin = extensionMarker + `
 // SSH Term Agent Mode: reports OpenCode session events to the local stagent daemon.
 // Removed by ` + "`stagent uninstall --level unhook`" + ` (or ` + "`stagent integrate --remove opencode`" + `).
 
@@ -144,6 +147,7 @@ function next() {
     if (done) return;
     done = true;
     clearTimeout(timer);
+    job.ended?.();
     running = false;
     next();
   };
@@ -167,11 +171,12 @@ function next() {
 const dirs = new Map();
 let lastSession = "";
 
-function send(event, sessionId, fields) {
+function send(event, sessionId, fields, ended) {
   if (sessionId) lastSession = sessionId;
   const id = sessionId || lastSession;
   queue.push({
     event,
+    ended,
     payload: {
       hook_event_name: event,
       session_id: id,
@@ -181,6 +186,19 @@ function send(event, sessionId, fields) {
     },
   });
   next();
+}
+
+// Resolves when the hook of the latest prompt ended, or after a while.
+let promptReported;
+
+function sendPrompt(sessionId, fields) {
+  promptReported = new Promise((resolve) => {
+    const timer = setTimeout(resolve, ` + strconv.Itoa(hookTimeoutSec*1000) + `);
+    send("UserPromptSubmit", sessionId, fields, () => {
+      clearTimeout(timer);
+      resolve();
+    });
+  });
 }
 
 // Read the session again once the hooks queued before it ran.
@@ -219,6 +237,9 @@ export default {
     };
     const tools = new Map();
     const forms = new Map();
+    // Only tools change files. The model asked for one, so the event of the
+    // turn's start is long here.
+    await ctx.tool.hook("execute.before", () => promptReported);
     const controller = new AbortController();
     void (async () => {
       try {
@@ -235,7 +256,7 @@ export default {
               if (d.item?.type === "user") prompts.set(sid, text(d.item?.payload?.text));
               break;
             case "session.execution.started":
-              send("UserPromptSubmit", sid, { prompt: prompts.get(sid) });
+              sendPrompt(sid, { prompt: prompts.get(sid) });
               prompts.delete(sid);
               sync(sid);
               break;

@@ -99,6 +99,8 @@ type env struct {
 	// daemonAt reaches a daemon listening at another address (one started
 	// by an earlier version with a different layout).
 	daemonAt func(addr string) daemonAPI
+	// holders asks the sessions' holders themselves (answeringHolders).
+	holders func() []wire.Session
 	// spawnDaemon starts this binary's daemon detached (no login service).
 	spawnDaemon func() error
 	// blocked reports a stagent location another user owns (ipc.Blocked).
@@ -158,6 +160,7 @@ func newEnv() (*env, error) {
 		redirectionGuard: redirectionGuard,
 		kernelRelease:    readKernelRelease,
 	}
+	e.holders = func() []wire.Session { return answeringHolders(l, e.m.Layout.RunDir) }
 	e.loadManifest()
 	return e, nil
 }

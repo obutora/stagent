@@ -115,13 +115,18 @@ func (cs *connState) handle(ctx context.Context, c *rpc.Conn, m *wire.Msg) (any,
 		if message && h.menuShown() {
 			return nil, wire.Errorf(wire.ErrMenuOpen, "a menu is on the screen")
 		}
+		// An answer goes to the menu it is for, or nowhere (menuAnswers).
+		answer := p.Menu != "" && len(req) > 0
+		if answer && !h.answers.takes(p.Menu) {
+			return nil, wire.Errorf(wire.ErrMenuChanged, "the menu is not on the screen")
+		}
 		h.det.Input()
 		if p.Local {
 			h.localInput(cs, []byte(p.Text))
 		} else {
 			h.clientInput(req)
 		}
-		if !message {
+		if !message && !answer {
 			if err := h.in.push(ctx, req); err != nil {
 				return nil, wire.Errorf(wire.ErrSessionEnded, "%v", err)
 			}
@@ -130,14 +135,22 @@ func (cs *connState) handle(ctx context.Context, c *rpc.Conn, m *wire.Msg) (any,
 		if !h.addInputReply() {
 			return nil, wire.Errorf(wire.ErrSessionEnded, "session %s has ended", h.id)
 		}
-		sent, err := h.in.pushMessage(ctx, req)
+		var sent <-chan bool
+		refused := wire.Errorf(wire.ErrMenuOpen, "a menu came up before the message was written")
+		if answer {
+			sent, err = h.in.pushAnswer(ctx, req, p.Menu)
+			refused = wire.Errorf(wire.ErrMenuChanged, "the menu left the screen before the answer was written")
+		} else {
+			sent, err = h.in.pushMessage(ctx, req)
+		}
 		if err != nil {
 			h.inputReplies.Done()
 			return nil, wire.Errorf(wire.ErrSessionEnded, "%v", err)
 		}
 		// Answered once the text is written, or with menu_open once a menu
 		// that came up meanwhile dropped it: the caller sends it again
-		// after the menu, and a written one must not be sent twice.
+		// after the menu, and a written one must not be sent twice. So is
+		// an answer to a menu, with menu_changed.
 		go func() {
 			defer h.inputReplies.Done()
 			select {
@@ -145,7 +158,7 @@ func (cs *connState) handle(ctx context.Context, c *rpc.Conn, m *wire.Msg) (any,
 				if ok {
 					c.Reply(m.ID, struct{}{})
 				} else {
-					c.ReplyError(m.ID, wire.Errorf(wire.ErrMenuOpen, "a menu came up before the message was written"))
+					c.ReplyError(m.ID, refused)
 				}
 			case <-h.in.quit:
 				c.ReplyError(m.ID, wire.Errorf(wire.ErrSessionEnded, "%v", errInputClosed))

@@ -354,7 +354,18 @@ end
 	return sb.String()
 }
 
-func psQuote(s string) string { return "'" + strings.ReplaceAll(s, "'", "''") + "'" }
+// psQuotes are the characters PowerShell reads as a single quote.
+const psQuotes = "'\u2018\u2019\u201a\u201b"
+
+var psDoubled = func() *strings.Replacer {
+	var pairs []string
+	for _, q := range psQuotes {
+		pairs = append(pairs, string(q), string(q)+string(q))
+	}
+	return strings.NewReplacer(pairs...)
+}()
+
+func psQuote(s string) string { return "'" + psDoubled.Replace(s) + "'" }
 
 // psBinExpr is the PowerShell expression for the stagent binary: built
 // from $env:USERPROFILE when the binary lies under it, so the profile stays

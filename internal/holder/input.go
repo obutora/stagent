@@ -49,8 +49,11 @@ type inputChunk struct {
 type inputRequest struct {
 	chunks []inputChunk
 	// sent, if not nil, gets whether the request was written (false: a
-	// chat message dropped for a menu). Buffered, so run never waits.
+	// chat message dropped for a menu, an answer whose menu is gone).
+	// Buffered, so run never waits.
 	sent chan<- bool
+	// menu is the menu the request answers ("": it answers none).
+	menu string
 }
 
 // inputQueue serializes every writer of program input — the app, the local
@@ -77,6 +80,11 @@ type inputQueue struct {
 	// menuUp reports whether a menu is on the screen (nil: never). Set
 	// before run.
 	menuUp func() bool
+	// menuTakes reports whether an answer to a menu may be written now,
+	// menuTyped hears of keys about to be, an answer or not (menuAnswers).
+	// Set before run.
+	menuTakes func(menu string) bool
+	menuTyped func()
 
 	// The held Enter (run goroutine only): held, and when the menu was
 	// first seen gone (zero: it is up).
@@ -120,6 +128,14 @@ func (q *inputQueue) run() {
 			// tick, and the menu must be seen gone for promptGoneAfter.
 			q.checkHeld(time.Now())
 		case req := <-q.ch:
+			if req.menu != "" && !q.menuTakes(req.menu) {
+				req.sent <- false
+				continue
+			}
+			// A chat message (sent without menu) never lands on a menu.
+			if q.menuTyped != nil && (req.menu != "" || req.sent == nil && typedRequest(req.chunks)) {
+				q.menuTyped()
+			}
 			if q.held && typedRequest(req.chunks) && !q.menuShown() {
 				q.held = false // input after the menu went: drop the Enter
 			}
@@ -203,6 +219,13 @@ func (q *inputQueue) push(ctx context.Context, chunks []inputChunk) error {
 func (q *inputQueue) pushMessage(ctx context.Context, chunks []inputChunk) (<-chan bool, error) {
 	sent := make(chan bool, 1)
 	return sent, q.enqueue(ctx, inputRequest{chunks: chunks, sent: sent})
+}
+
+// pushAnswer queues an answer to menu; the channel then tells whether it
+// was written.
+func (q *inputQueue) pushAnswer(ctx context.Context, chunks []inputChunk, menu string) (<-chan bool, error) {
+	sent := make(chan bool, 1)
+	return sent, q.enqueue(ctx, inputRequest{chunks: chunks, sent: sent, menu: menu})
 }
 
 func (q *inputQueue) enqueue(ctx context.Context, req inputRequest) error {

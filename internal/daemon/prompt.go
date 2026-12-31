@@ -105,7 +105,7 @@ func (d *Daemon) holderPromptShown(cs *connState, p wire.HolderPromptGoneParams)
 	}
 	s.checkGen = 0
 	now := d.opts.Now().UnixMilli()
-	d.newApprovalLocked(s, s.promptHarness, hookPayload{}, now, p.Gen)
+	d.newApprovalLocked(s, s.promptHarness, hookPayload{}, nil, now, p.Gen)
 	s.track = s.track.hookState(wire.StateNeedsApproval, now)
 	d.recomputeLocked(s, false)
 	d.sessionChangedLocked(s)

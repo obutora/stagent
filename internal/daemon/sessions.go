@@ -55,6 +55,11 @@ type session struct {
 	// read for its children (codex.go; its own lock, not Daemon.mu).
 	childWake Timer
 	childScan codexScan
+	// agent is what is known of the permission of the agent the session
+	// runs, and turnScan how far its Codex rollout was read for it
+	// (permission.go; its own lock, not Daemon.mu).
+	agent    agentPermission
+	turnScan codexTurnScan
 	// agentSeen: a probe found the promoted agent running; missed counts
 	// the probes that did not since the promotion.
 	agentSeen bool
@@ -75,9 +80,10 @@ type session struct {
 	// checkTool and checkInput are the tool the latest permission check
 	// of a harness that asks before its menu (daemonHarness.checkHook:
 	// Copilot CLI, Grok Build, Antigravity CLI) named, for the approval its
-	// menu brings.
+	// menu brings, and checkFacts that approval's facts.
 	checkTool  string
 	checkInput json.RawMessage
+	checkFacts *wire.ApprovalFacts
 	// checkGen is the prompt watch that looks for the menu the latest
 	// permission check may bring, of a harness whose menu comes with no
 	// hook (daemonHarness.menuOnScreen; 0: none); its holder.prompt_shown
@@ -123,6 +129,12 @@ type session struct {
 	// claude's idle_prompt set (0: another hook set the last one): the
 	// agent rests at its prompt, no question or dialog (restsAtPrompt).
 	idlePromptAt int64
+
+	// turns: the turns of the session's agent and the restores done
+	// (turns.go); recording closes once the state before the latest turn
+	// is recorded (nil: no turn yet).
+	turns     turnsFile
+	recording chan struct{}
 }
 
 func (s *session) stopTimers() {
@@ -210,6 +222,7 @@ func (d *Daemon) holderRegister(cs *connState, ws wire.Session) (wire.HolderRegi
 		state, source := s.s.State, s.s.StateSource
 		s.s = ws
 		s.s.State, s.s.StateSource, s.s.StateSince = state, source, s.since.At
+		s.permissionLocked()
 		s.taskWant, s.cwd = ws.TaskID, cwd
 		s.s.TaskID = d.taskOfLocked(s)
 		s.s.DelegatedBy = d.delegatedByLocked(ws.ID)
@@ -269,10 +282,14 @@ func (d *Daemon) holderRegister(cs *connState, ws wire.Session) (wire.HolderRegi
 	s.s.StateSince = s.since.At
 	s.logged = s.s.State
 	s.s.Ports = nil // the daemon's (ports.go), whatever the holder sent
+	s.agent = startedAgent(ws.CommandHarness, 0, wire.AgentArgv(ws.Command))
 	d.sessions[ws.ID] = s
 	d.startPortsLocked()
 	d.startToolsLocked()
 	d.adoptAgentLocked(s)
+	s.permissionLocked()
+	d.restoreTurnsLocked(s)
+	d.followTurnLocked(s)
 	if held != s.s.Nickname {
 		d.sendNicknameLocked(s)
 	}
@@ -536,6 +553,7 @@ func (d *Daemon) recomputeLocked(s *session, cancelApprovals bool) bool {
 	s.since = s.since.change(s.s.State, state, source, s.s.LastInputAt, d.opts.Now().UnixMilli(),
 		int64(d.eff.IdleAfterMs)+redrawGraceMs)
 	s.s.State, s.s.StateSource, s.s.StateSince = state, source, s.since.At
+	d.followTurnLocked(s)
 	if cancelApprovals && (state == wire.StateWorking || state == wire.StateExited) {
 		d.cancelApprovalsLocked(s.s.ID)
 	}
@@ -647,9 +665,8 @@ func sessionLabel(harness, cwd string) string {
 	if harness == "" {
 		harness = wire.HarnessOther
 	}
-	cwd = strings.TrimRight(strings.ReplaceAll(cwd, `\`, "/"), "/")
-	base := cwd[strings.LastIndexByte(cwd, '/')+1:]
-	if base == "" || strings.HasSuffix(base, ":") {
+	base := folderName(cwd)
+	if base == "" {
 		return harness
 	}
 	return harness + " · " + base

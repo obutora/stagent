@@ -162,6 +162,10 @@ const (
 type Finding struct {
 	Target string `json:"target"`
 	Detail string `json:"detail"`
+	// Kind and Command are set for what a purge left in the user's
+	// repositories (repoRecords…): what it is, and what deletes it.
+	Kind    string `json:"kind,omitempty"`
+	Command string `json:"command,omitempty"`
 }
 
 // Artifact levels: what each uninstall level removes.
@@ -186,7 +190,7 @@ type artifact struct {
 func (e *env) inventory(uploads bool) []artifact {
 	var out []artifact
 	add := func(level int, target, detail string, integration, tracked bool) {
-		out = append(out, artifact{Finding{target, detail}, level, integration, tracked})
+		out = append(out, artifact{Finding{Target: target, Detail: detail}, level, integration, tracked})
 	}
 	if st, err := e.daemon.Status(); err == nil {
 		add(levelStop, e.l.DaemonAddr, "daemon running (pid "+strconv.Itoa(st.PID)+")", false, true)
@@ -402,9 +406,9 @@ func (e *env) doctor() *DoctorReport {
 		}
 		switch {
 		case !binOK:
-			r.Orphans = append(r.Orphans, Finding{a.Target, a.Detail + "; the stagent binary is missing"})
+			r.Orphans = append(r.Orphans, Finding{Target: a.Target, Detail: a.Detail + "; the stagent binary is missing"})
 		case !a.tracked:
-			r.Orphans = append(r.Orphans, Finding{a.Target, a.Detail + "; not recorded in the manifest"})
+			r.Orphans = append(r.Orphans, Finding{Target: a.Target, Detail: a.Detail + "; not recorded in the manifest"})
 		}
 	}
 	return r

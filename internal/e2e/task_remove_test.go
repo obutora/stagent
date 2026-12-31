@@ -274,7 +274,7 @@ func TestTaskRemoveOutlivesTheBridge(t *testing.T) {
 	e.goCall(wire.MethodTaskRemove, wire.TaskRemoveParams{ID: tk.ID, SkipArchive: true})
 	waitFile(t, held)
 	e.a.hangUp()
-	again := startBridgeFor(t, e.bin, e.home)
+	again := startBridgeFor(t, e.bin, e.home, e.home)
 	if err := os.Remove(hold); err != nil {
 		t.Fatal(err)
 	}

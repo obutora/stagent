@@ -35,12 +35,20 @@ import (
 func startPersistBridge(t *testing.T) (a *app, l *paths.Layout, bin, home string) {
 	t.Helper()
 	bin = buildStagent(t)
+	l, home = persistHome(t)
+	t.Setenv(daemonclient.EnvExe, bin)
+	return startBridgeFor(t, bin, home, home), l, bin, home
+}
+
+// persistHome makes the isolated home of a host whose login shell is bash.
+// The daemon started for it is shut down when the test ends.
+func persistHome(t *testing.T) (l *paths.Layout, home string) {
+	t.Helper()
 	if _, err := exec.LookPath("bash"); err != nil {
 		t.Skip("bash not installed")
 	}
 	home = t.TempDir()
 	l = pathstest.SetHome(t, home)
-	t.Setenv(daemonclient.EnvExe, bin)
 	// Only a login shell reads ~/.bash_profile.
 	profile := "echo LOGIN-PROFILE-RAN\nPS1='$ '\n"
 	if err := os.WriteFile(filepath.Join(home, ".bash_profile"), []byte(profile), 0o644); err != nil {
@@ -56,13 +64,14 @@ func startPersistBridge(t *testing.T) (a *app, l *paths.Layout, bin, home string
 			}
 		}
 	})
-	return startBridgeFor(t, bin, home), l, bin, home
+	return l, home
 }
 
 // startBridgeFor runs another `stagent bridge` for the home of
 // startPersistBridge — the app connecting (again) — and opens its watch.
-// app.hangUp ends it as the app's SSH connection going does.
-func startBridgeFor(t *testing.T, bin, home string) *app {
+// app.hangUp ends it as the app's SSH connection going does, app.kill as a
+// crash does. It runs in dir, in a process group of its own.
+func startBridgeFor(t *testing.T, bin, home, dir string) *app {
 	t.Helper()
 	bash, err := exec.LookPath("bash")
 	if err != nil {
@@ -75,6 +84,8 @@ func startBridgeFor(t *testing.T, bin, home string) *app {
 		"HOME=" + home, paths.EnvHome + "=" + home, daemonclient.EnvExe + "=" + bin,
 		"SHELL=" + bash, "PATH=/usr/bin:/bin", "TMPDIR=" + os.TempDir(),
 	}
+	cmd.Dir = dir
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
 		t.Fatal(err)
@@ -93,6 +104,12 @@ func startBridgeFor(t *testing.T, bin, home string) *app {
 	a.hangUp = func() {
 		once.Do(func() {
 			stdin.Close()
+			cmd.Wait()
+		})
+	}
+	a.kill = func() {
+		once.Do(func() {
+			syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
 			cmd.Wait()
 		})
 	}

@@ -93,6 +93,12 @@ const (
 	// suggestion): how many there are (%d), never what they say.
 	PhraseSuggestions
 	PhraseSuggestionsMade
+	// The bodies at notify.content minimal that no phrase above fits: any
+	// other reason, a schedule's, a limit window's, a resume not sent.
+	PhraseAttention
+	PhraseScheduleNews
+	PhraseLimitNews
+	PhraseResumeNot
 	phraseCount
 )
 
@@ -164,6 +170,11 @@ var phrases = map[string][phraseCount]string{
 
 		PhraseSuggestions:     "Suggested next steps",
 		PhraseSuggestionsMade: "%d to look at",
+
+		PhraseAttention:    "Needs your attention",
+		PhraseScheduleNews: "A schedule has news",
+		PhraseLimitNews:    "A usage limit has news",
+		PhraseResumeNot:    "Not continued at the reset",
 	},
 	wire.LangJa: {
 		PhraseWaitingInput:        "入力待ち",
@@ -232,6 +243,11 @@ var phrases = map[string][phraseCount]string{
 
 		PhraseSuggestions:     "やることの提案",
 		PhraseSuggestionsMade: "%d 件あります",
+
+		PhraseAttention:    "確認が必要です",
+		PhraseScheduleNews: "定期実行の知らせがあります",
+		PhraseLimitNews:    "使用量の上限の知らせがあります",
+		PhraseResumeNot:    "リセットで続けませんでした",
 	},
 	wire.LangKo: {
 		PhraseWaitingInput:        "입력 대기",
@@ -300,6 +316,11 @@ var phrases = map[string][phraseCount]string{
 
 		PhraseSuggestions:     "다음 할 일 제안",
 		PhraseSuggestionsMade: "%d건이 있습니다",
+
+		PhraseAttention:    "확인이 필요합니다",
+		PhraseScheduleNews: "예약 실행 알림이 있습니다",
+		PhraseLimitNews:    "사용 한도 알림이 있습니다",
+		PhraseResumeNot:    "초기화 시 계속하지 않았습니다",
 	},
 	wire.LangZh: {
 		PhraseWaitingInput:        "等待输入",
@@ -368,6 +389,11 @@ var phrases = map[string][phraseCount]string{
 
 		PhraseSuggestions:     "下一步建议",
 		PhraseSuggestionsMade: "共 %d 条",
+
+		PhraseAttention:    "需要你确认",
+		PhraseScheduleNews: "有定时运行的通知",
+		PhraseLimitNews:    "有用量上限的通知",
+		PhraseResumeNot:    "重置时未继续",
 	},
 }
 

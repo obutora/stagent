@@ -42,8 +42,8 @@ func (e *env) piTargetAt(path string) *target {
 
 // piExtensionSource is written to <Pi's agent dir>/extensions/ssh-term-stagent.ts.
 // It forwards session events to `stagent hook pi` using Claude Code's event
-// names. It never blocks Pi: the hook runs detached, errors are swallowed,
-// and nothing happens when the binary is missing.
+// names. The hook runs detached and Pi waits for a prompt's only (hookEnd);
+// errors are swallowed, and nothing happens when the binary is missing.
 //
 // It stays silent in a Pi that is not the user's session:
 //   - Printing (-p, --print) or driven by a program (--mode json, --mode
@@ -80,7 +80,8 @@ let answer: string | undefined;
   // is set), which would leave the session working with no turn to end.
   pi.on("before_agent_start", (event, ctx) => {
     if (event?.messageType === "custom") return;
-    send("UserPromptSubmit", ctx, text(event?.prompt));
+    // Pi goes on once the state before the turn is recorded.
+    return hookEnd(send("UserPromptSubmit", ctx, text(event?.prompt)));
   });
   pi.on("agent_end", (event) => {
     answer = assistantText(event?.messages);

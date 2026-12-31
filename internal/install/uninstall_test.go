@@ -1,6 +1,10 @@
 package install
 
 import (
+	"bytes"
+	"encoding/json"
+	"maps"
+	"slices"
 	"strings"
 	"testing"
 
@@ -180,5 +184,55 @@ func TestUninstallRemovesWindowsTasks(t *testing.T) {
 	}
 	if !strings.Contains(stepActions(r), "delete-task") {
 		t.Errorf("steps = %s", stepActions(r))
+	}
+}
+
+// `uninstall --unless-running` changes nothing while a session runs — one
+// the daemon lists, or one only its holder answers for (the daemon was
+// stopped, or has just started and not heard from it yet) — and names it;
+// with none left it uninstalls.
+func TestUninstallUnlessRunning(t *testing.T) {
+	agent := wire.Session{ID: "00000000000000a1", Harness: wire.HarnessClaude, Cwd: "/src/app", Title: "fix login", State: wire.StateWorking}
+	exited := wire.Session{ID: "00000000000000a2", Harness: wire.HarnessClaude, State: wire.StateExited}
+	for _, c := range []struct {
+		name            string
+		listed, holders []wire.Session
+		want            []RunningSession
+	}{
+		{"listed by the daemon", []wire.Session{exited, agent}, nil, []RunningSession{{ID: agent.ID, Harness: wire.HarnessClaude, Cwd: "/src/app", Title: "fix login"}}},
+		{"known to its holder only", nil, []wire.Session{agent}, []RunningSession{{ID: agent.ID, Harness: wire.HarnessClaude, Cwd: "/src/app", Title: "fix login"}}},
+		{"both", []wire.Session{agent}, []wire.Session{agent}, []RunningSession{{ID: agent.ID, Harness: wire.HarnessClaude, Cwd: "/src/app", Title: "fix login"}}},
+		{"none left", []wire.Session{exited}, nil, nil},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			te, _ := installed(t)
+			te.reload()
+			te.daemon.sessions = c.listed
+			te.holders = func() []wire.Session { return c.holders }
+			before := homeTree(t, te.l.Home)
+			var out bytes.Buffer
+			if code := mainWith("uninstall", []string{"--json", "--level", "purge", "--unless-running"}, &out, &out, te.env); code != 0 {
+				t.Fatalf("exit %d: %s", code, out.String())
+			}
+			var r UninstallReport
+			if err := json.Unmarshal(out.Bytes(), &r); err != nil {
+				t.Fatal(err)
+			}
+			if !slices.Equal(r.Running, c.want) {
+				t.Fatalf("running = %+v, want %+v", r.Running, c.want)
+			}
+			if c.want == nil {
+				if exists(te.l.Root) || te.daemon.running {
+					t.Fatal("nothing runs, but it did not uninstall")
+				}
+				return
+			}
+			if len(r.Steps) != 0 || len(r.Removed) != 0 || !te.daemon.running || len(te.run.calls) != 0 {
+				t.Errorf("it changed something: steps %+v, removed %v, daemon running %v, commands %v", r.Steps, r.Removed, te.daemon.running, te.run.calls)
+			}
+			if !maps.Equal(homeTree(t, te.l.Home), before) {
+				t.Error("files changed")
+			}
+		})
 	}
 }

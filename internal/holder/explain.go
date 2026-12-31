@@ -192,7 +192,7 @@ func Explain(args []string) int {
 		fmt.Fprintf(os.Stderr, "stagent explain: no harness %q\n", harnessID)
 		return ExitUsage
 	}
-	if session != "" && !validID(session) {
+	if session != "" && !wire.ValidSessionID(session) {
 		fmt.Fprintf(os.Stderr, "stagent explain: invalid session id %q (want 16 lowercase hex characters)\n", session)
 		return ExitUsage
 	}

@@ -77,7 +77,7 @@ func TestStoppedResumeStartsKeptShell(t *testing.T) {
 		t.Fatal(e)
 	}
 	claims, unclaims, _ := d.state()
-	if len(claims) != 1 || claims[0].ID != stoppedID || !validSessionID(claims[0].SessionID) || len(unclaims) != 0 {
+	if len(claims) != 1 || claims[0].ID != stoppedID || !wire.ValidSessionID(claims[0].SessionID) || len(unclaims) != 0 {
 		t.Fatalf("claims %+v, unclaims %+v", claims, unclaims)
 	}
 	id := claims[0].SessionID

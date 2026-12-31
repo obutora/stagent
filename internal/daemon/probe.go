@@ -115,6 +115,8 @@ func (d *Daemon) revertHarnessLocked(s *session) {
 	s.s.Harness = s.base
 	s.s.ConversationID, s.s.TranscriptPath, s.s.LastMessage = "", "", ""
 	s.agentSeen, s.missed = false, 0
+	s.agent = agentPermission{}
+	s.permissionLocked()
 	d.cancelApprovalsLocked(s.s.ID)
 	s.track = s.track.harnessLeft()
 	d.recomputeLocked(s, false)

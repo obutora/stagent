@@ -245,6 +245,24 @@ func touchedPaths(name, input string) []string {
 	return out
 }
 
+// Requested is what a tool call asks to do, for its approval: the command
+// line it runs, else the files it changes (touchedPaths; those of a move
+// under both paths). Neither when input tells nothing of the kind.
+func Requested(name string, input json.RawMessage) (command string, files []string) {
+	if !fileTools[strings.ToLower(name)] {
+		args := inputArgs(string(input))
+		for _, k := range commandKeys {
+			if s, ok := jsonString(args[k]); ok && !strings.HasPrefix(strings.TrimSpace(s), "*** Begin Patch") {
+				return s, nil
+			}
+		}
+	}
+	return "", touchedPaths(name, string(input))
+}
+
+// commandKeys are the input keys that hold a shell tool's command line.
+var commandKeys = []string{"command", "cmd", "CommandLine"}
+
 // inputPath is the path a JSON tool input names (pathKeys), "" if none.
 func inputPath(input string) string {
 	return argsPath(inputArgs(input))

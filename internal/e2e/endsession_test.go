@@ -34,7 +34,7 @@ func TestHangupEndsASessionWhoseHolderSocketIsGone(t *testing.T) {
 	a.hangUp()
 
 	// The app connects again: its bridge has no holder connection to reuse.
-	b := startBridgeFor(t, bin, home)
+	b := startBridgeFor(t, bin, home, home)
 	var sl wire.SessionsListResult
 	b.call(t, wire.MethodSessionsList, nil, &sl)
 	if len(sl.Sessions) != 1 || sl.Sessions[0].ID != id || sl.Sessions[0].ExitCode != nil {

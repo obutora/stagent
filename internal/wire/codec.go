@@ -65,6 +65,9 @@ const (
 	// ErrMenuOpen: session.input with paste and submit was not written
 	// because a menu (an approval or any other) is on the screen.
 	ErrMenuOpen = "menu_open"
+	// ErrMenuChanged: session.input with menu was not written because that
+	// menu is not on the screen, or was just answered.
+	ErrMenuChanged = "menu_changed"
 	// ErrForeignOwner: the stagent location (socket, run directory, named
 	// pipe) belongs to another user; nothing was sent to it.
 	ErrForeignOwner = "foreign_owner"

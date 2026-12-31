@@ -50,7 +50,7 @@ func mainWith(cmd string, args []string, stdout, stderr io.Writer, e *env) int {
 	fs := flag.NewFlagSet("stagent "+cmd, flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	jsonOut := fs.Bool("json", false, "print compact JSON")
-	var plan, apply, shellWrapper, service, linger, terminal, executionPolicy, wslKeepRunning, statusLine, uploads *bool
+	var plan, apply, shellWrapper, service, linger, terminal, executionPolicy, wslKeepRunning, statusLine, uploads, unlessRunning *bool
 	var harnesses, remove, decline, undecline, level *string
 	switch cmd {
 	case "integrate":
@@ -71,6 +71,7 @@ func mainWith(cmd string, args []string, stdout, stderr io.Writer, e *env) int {
 		level = fs.String("level", "", "stop | unhook | purge")
 		uploads = fs.Bool("uploads", false, "also delete ~/.ssh-term/uploads (purge)")
 		linger = fs.Bool("linger", false, "also turn lingering off when stagent turned it on (purge)")
+		unlessRunning = fs.Bool("unless-running", false, "change nothing while a session runs; list the ones that do")
 	}
 	emit := func(v any) { stdout.Write(asciiJSON(v, !*jsonOut)) }
 	fail := func(code int, err error) int {
@@ -133,7 +134,11 @@ func mainWith(cmd string, args []string, stdout, stderr io.Writer, e *env) int {
 		if _, ok := levelNames[*level]; !ok {
 			return fail(2, fmt.Errorf("--level must be stop, unhook or purge (got %q)", *level))
 		}
-		emit(e.uninstall(*level, *uploads, *linger))
+		if *unlessRunning {
+			emit(e.uninstallUnlessRunning(*level, *uploads, *linger))
+		} else {
+			emit(e.uninstall(*level, *uploads, *linger))
+		}
 	case "wsl-shutdown":
 		if err := e.wslShutdown(); err != nil {
 			return fail(1, err)

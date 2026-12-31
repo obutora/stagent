@@ -1,11 +1,176 @@
 # stagent
 
-Server-side companion of the [SSH Term](https://apps.apple.com/app/id6759213045)
-app. This repository holds its source code and its release binaries, so you
-can read exactly what the app installs on your server and check that the
-binaries were built from this code.
+stagent keeps terminal programs running on your machine after the terminal
+is gone. Start a shell, a build or a coding agent (Claude Code, Codex and
+others) under it, close the window or lose the SSH connection, and pick the
+same screen up again from another terminal.
 
-## What it does
+It is one Go binary for Linux, macOS and Windows, runs as your own user
+without root, and is open source under the [MIT license](LICENSE). It works
+on its own: `stagent run`, `stagent ls` and `stagent attach` need no app and
+no account (`attach` is not available on Windows).
+
+It is also the server side of [SSH Term](https://sshterm.iru-yo.com/app), an
+SSH client for phones and desktops, which installs it on your hosts for its
+kept sessions, chat view and agent features. **The SSH Term apps themselves
+are not open source, and their code is not here.** This repository holds all
+of stagent: its source, its release binaries and the
+[protocol](PROTOCOL.md) it speaks with the apps. So you can read what an app
+puts on your host, and [check that a release was built from this
+source](#building-and-verifying-a-release).
+
+## Try it in a terminal
+
+On Linux or macOS. Download the latest release, check it against its
+`SHA256SUMS` and put it where the SSH Term apps would (skip this when an app
+already installed it):
+
+```sh
+cd "$(mktemp -d)"
+asset=stagent-$(uname -s | tr A-Z a-z)-$(uname -m | sed 's/x86_64/amd64/; s/aarch64/arm64/')
+curl -fsSLO "https://github.com/obutora/stagent/releases/latest/download/$asset"
+curl -fsSLO "https://github.com/obutora/stagent/releases/latest/download/SHA256SUMS"
+grep " $asset\$" SHA256SUMS | { shasum -a 256 -c 2>/dev/null || sha256sum -c; } &&
+  mkdir -p ~/.ssh-term/agent/bin && install -m 755 "$asset" ~/.ssh-term/agent/bin/stagent
+cd
+```
+
+Run something that takes a while. This prints the time every second; `claude`,
+`codex`, `vim` or your shell work the same way:
+
+```sh
+export PATH="$HOME/.ssh-term/agent/bin:$PATH"
+stagent run --handoff -- sh -c 'while sleep 1; do date; done'
+```
+
+Now close that terminal window, or drop the SSH connection. In a new
+terminal, list what is still running and go back to it:
+
+```sh
+export PATH="$HOME/.ssh-term/agent/bin:$PATH"
+stagent ls
+stagent attach --last
+```
+
+The clock never stopped. Ctrl-] detaches and leaves it running. To end it,
+attach again and press Ctrl-C:
+
+```sh
+stagent attach --last
+```
+
+To remove stagent and everything it stored:
+
+```sh
+stagent uninstall --level purge
+```
+
+## What it does on your host
+
+This is about all of stagent. The chat view's `stagent follow` does much
+less; [its section](#chat-view-stagent-follow) has its own, stricter list.
+
+**Files.** Apart from the records in your git repositories (below),
+everything stagent keeps is under `~/.ssh-term/agent/`: the
+binary, `config.json`, logs, and `state/` with the sessions' recent output
+(8 MiB per session by default), notes of sessions and events, and what the
+features below store. Sockets are in `~/.ssh-term/agent/run/`, on Linux in
+`/tmp/stagent-<uid>/` (or below `$TMPDIR`). With a home directory on a
+network file system the sessions' output goes to `/var/tmp/stagent-<uid>/`.
+Files you send from an app land in `~/.ssh-term/uploads/`. Tasks and relays
+make git worktrees, branches and clones where you tell them to.
+
+**Records in your git repositories** (0.41.0 and later). When a turn of an
+agent starts in a git work tree, stagent records the files as a commit under
+`refs/stagent/` in that repository, so that an app can put them back; before
+it puts them back it records what is there, and it moves the files it
+replaces through `<git dir>/stagent/`. Untracked files are in the records,
+including a file with secrets you have not ignored; ignored files are not,
+except those a restore is about to write over. An ordinary `git push` does
+not send these refs, but `git push --mirror` does. The daemon deletes them
+with the session's output, or after `retention.scrollback_days`.
+
+**Processes.** `stagent run` stays for as long as its program does, one
+process per session. The first one also starts `stagent daemon`, the session
+list, which keeps running in the background after the sessions ended, until
+`stagent uninstall --level stop` or a reboot. Neither starts at login unless
+you ask for the login service (`stagent integrate --apply --service`). An
+app adds `stagent bridge` over SSH while it is connected, and the hooks
+described below run `stagent hook` for a moment at each event of an agent.
+
+**What it reads.** While it runs, the daemon reads the conversation files of
+the coding agents on the host, to count tokens (see [Usage and limit
+windows](#usage-and-limit-windows)) and to show the conversations in an app.
+It reads your sessions' process trees while an app is connected or an agent
+runs in a kept shell.
+
+**Settings of other programs.** `run`, `ls`, `attach` and the daemon change
+none. `stagent integrate` does, and only with `--apply`; without it, it
+prints the exact diff. An app runs it when you set a host up for agents.
+Depending on what you choose it edits:
+
+- the agents' hooks and extensions: `~/.claude/settings.json`,
+  `~/.claude.json`, `~/.codex/hooks.json`, `~/.codex/config.toml`,
+  `~/.gemini/config/hooks.json`, and a file of its own for omp, Pi, Copilot
+  CLI, Qwen Code, OpenCode and Grok Build
+- the shell's startup files, for the wrapper: `~/.bashrc`,
+  `~/.bash_profile`, `.zshrc`, `~/.config/fish/conf.d/`, the PowerShell
+  profiles
+- system settings: the login service (a systemd user unit, a LaunchAgent or
+  a scheduled task), lingering on Linux, Terminal.app's close confirmation
+  on macOS, the PowerShell execution policy on Windows, `.wslconfig` in WSL
+
+It backs a file up before its first edit and records each change, so that it
+can be undone. Of these files, `stagent install`, which the apps run after an
+update, touches only the shell's, and only where the wrapper already is.
+
+**Network.** stagent has no telemetry, no update check and no account, and
+it opens no network port: apps reach it through SSH, everything else through
+sockets only your user can open. It connects to
+
+- `ntfy.sh` or your own ntfy server, a webhook, Discord, Slack or Telegram:
+  only the push destinations you set up. They receive the notification: its
+  title and text, and a link with the random ids of the host and the session
+- `api.anthropic.com` and `chatgpt.com`, for your limit windows: only when
+  you turn the private API on (see [Usage and limit
+  windows](#usage-and-limit-windows))
+- the host itself (loopback), while an app is connected: the ports programs
+  in your sessions listen on, to tell which serve a page, and the browser or
+  emulator you open as a host screen
+
+It also runs programs that use the network with their own logins: `git` and
+`gh` for tasks, worktrees, relays and the GitHub screen; the coding agents
+you start, resume or schedule; and, when they are installed and an app is in
+front, `omp usage` and `agy -p /usage`.
+
+### Removing it
+
+End your sessions first: `uninstall` does not stop them, and after `purge`
+a program still running can no longer be reached. With `--unless-running`
+(0.41.0 and later) `purge` changes nothing while an agent or a kept shell
+runs, and lists them instead. The levels are cumulative:
+
+| `stagent uninstall --level …` | what it does |
+|---|---|
+| `stop` | stops the daemon and the login service; the next `stagent run` or app starts the daemon again |
+| `unhook` | also removes the login service and takes stagent's entries out of the agents', the shell's and Terminal.app's settings; a file nobody changed since is restored from its backup |
+| `purge` | also undoes the `.wslconfig` edit and deletes `~/.ssh-term/agent/`, the sockets, the backups and the records of turns in your repositories |
+
+`purge` prints what it did as JSON; `"remaining": []` means that, apart from
+what this paragraph and the next name, nothing of stagent is left. It keeps
+`~/.ssh-term/uploads/` unless you add `--uploads`,
+and lingering unless you add `--linger`. Worktrees, branches and clones made
+for tasks and relays stay, and so does a PowerShell execution policy it set.
+
+From your git repositories `purge` deletes the records of the turns
+(`refs/stagent/`); the data itself goes when git next collects garbage. What it cannot delete is in
+`remaining` with the command that does. So are files that an unfinished
+restore moved aside, which may be the only copies: they are never deleted.
+
+In the app the same as `uninstall` is **Settings → Leave SSH Term**, which shows what stays
+and what goes on each host and never purges one with something running.
+
+## Chat view (`stagent follow`)
 
 SSH Term's **chat view** shows the conversation of the coding agent (Claude
 Code, Codex, Oh My Pi, Pi, Copilot CLI, Qwen Code, OpenCode, Grok Build, Antigravity CLI) running in a terminal tab, also when it runs inside
@@ -25,7 +190,7 @@ SSH exec channel on the terminal's own connection. It:
 - streams new messages of that file as JSON lines until the app closes the
   channel.
 
-It only reads the process list, on macOS the login records
+`stagent follow` only reads the process list, on macOS the login records
 (`/var/run/utmpx`), and those conversation files, and asks the
 multiplexer which pane its client shows (`tmux list-clients`, …, run as the
 client's own binary). It only considers processes of the user it runs as:
@@ -33,13 +198,11 @@ another user's processes are never taken for the tab, an agent or a
 multiplexer, so it never runs their binaries or passes on their
 environment. On Linux the owner is the uid the kernel reports in `/proc`,
 for stagent itself too, so under proot's fake root (`proot -0`) every
-process of the guest counts as the user's. It opens no network port, starts
-no background process and changes no configuration. Input typed in the chat
+process of the guest counts as the user's. `stagent follow` opens no network
+port, starts no background process and changes no configuration; it needs
+neither the daemon nor `stagent integrate`. Input typed in the chat
 view goes to the terminal itself, not through stagent. The wire format and
 these rules are documented in [PROTOCOL.md](PROTOCOL.md) ("stagent follow").
-
-The same binary also contains commands for an upcoming Agent Mode (`run`,
-`daemon`, `bridge`, `hook`, `integrate`); the chat view does not use them.
 
 ## Persistent terminal sessions
 
@@ -138,7 +301,7 @@ bounds, so an agent can at most send false limit windows for that one
 account). An agent whose
 sandboxed commands run without asking could otherwise type into its own
 session — answering its own approval menus — or into another session,
-outside its sandbox ([ADR 0004](../../../docs/adr/0004-refuse-connections-from-agent-descendants.md)).
+outside its sandbox.
 So `stagent attach` run by an agent fails with that reason, and
 `stagent install` / `stagent integrate` run by an agent cannot replace the
 daemon: run them in your own terminal. A connection whose process has
@@ -356,8 +519,8 @@ spent on the host (使用量) and the limit windows of their subscriptions
   reads no agy token.
 
 Coding agents can read the usage too; of what writes, they can send only
-the relay's report, and only within the bounds told above for agents
-(ADR 0004). The wire format is in
+the relay's report, and only within the bounds told above for agents.
+The wire format is in
 [PROTOCOL.md](PROTOCOL.md) ("Usage", "Limit windows", "Private API", "omp usage", "Antigravity usage").
 
 ## Relays
@@ -365,7 +528,7 @@ the relay's report, and only within the bounds told above for agents
 With the agent features on, the app can relay (リレー) a conversation to a
 new conversation of another agent — another harness, model or host —
 when the user asks for it; nothing starts one by itself, and coding
-agents are refused every relay method (ADR 0004). For that:
+agents are refused every relay method. For that:
 
 - on the relay source, the bridge reads the conversation file and writes
   the relay document (Markdown: the messages, tool calls and their output,
@@ -421,7 +584,7 @@ stagent explain --session <id> --json
 The file format, the rules and the output are in
 [PROTOCOL.md](PROTOCOL.md) ("Screen rules").
 
-## Installation and removal
+## Installation by the app
 
 The app installs the binary to `~/.ssh-term/agent/bin/stagent` the first time
 the chat view is opened: the server downloads the asset for its OS/arch from
@@ -434,13 +597,6 @@ the host's button in the app. `stagent install`, which the app runs after
 placing the binary, then rewrites the shell wrapper blocks already in place
 and replaces a running daemon of the old version; the sessions keep
 running and stay listed.
-
-Remove it from the chat view's menu (**Remove stagent from the server**), or
-on the server:
-
-```sh
-~/.ssh-term/agent/bin/stagent uninstall --level purge
-```
 
 ## Release assets
 
@@ -461,19 +617,26 @@ Builds are reproducible (v0.2.0 and later; earlier releases predate the
 published source): `CGO_ENABLED=0`, `-trimpath`, no VCS stamp and an
 empty build id, so the same source and Go toolchain always produce the same
 bytes. To check a release, build the tag's source with the Go version named
-in its release notes and compare:
+at the end of its [release notes](https://github.com/obutora/stagent/releases)
+and compare. With git and any Go 1.21 or later, which fetches the named
+version itself:
 
 ```sh
-scripts/release.sh          # writes dist/ and dist/SHA256SUMS
-diff dist/SHA256SUMS <(curl -sL https://github.com/obutora/stagent/releases/download/v0.3.0/SHA256SUMS)
+v=v0.40.0
+git clone --depth 1 --branch "$v" https://github.com/obutora/stagent
+cd stagent
+GOTOOLCHAIN=go1.27.1 scripts/release.sh
+curl -fsSL "https://github.com/obutora/stagent/releases/download/$v/SHA256SUMS" | diff dist/SHA256SUMS -
 ```
 
-From v0.18.1 the two macOS lines differ there: the release's binaries
+`scripts/release.sh` writes the six binaries and their `SHA256SUMS` to
+`dist/`. `diff` prints nothing for a line that matches. From v0.18.1 it
+shows the two macOS lines: the release's binaries
 carry the Developer ID signature, yours the Go linker's ad-hoc one. On
-macOS, replace both signatures with the same ad-hoc one and compare:
+macOS, replace both signatures with the same ad-hoc one and compare, in the
+same shell:
 
 ```sh
-v=v0.18.1
 for a in stagent-darwin-amd64 stagent-darwin-arm64; do
   curl -sLo "/tmp/$a" "https://github.com/obutora/stagent/releases/download/$v/$a"
   cp "dist/$a" "/tmp/$a.built"

@@ -39,12 +39,18 @@ type chatRef struct {
 	MessageID string   `json:"message_id"`
 	SentAt    int64    `json:"sent_at"` // unix ms
 	URLSHA256 string   `json:"url_sha256"`
+	// Content is the notify.content it was sent with ("": full), lowered
+	// with the config's (reducedTo).
+	Content string `json:"content,omitempty"`
 	// What marking it resolved writes again: the title as sent without
-	// the reason's emoji (host-labelled), the body and the link button.
+	// the reason's emoji, the body and the link button.
 	Title string `json:"title"`
-	Body  string `json:"body,omitempty"`
-	Link  string `json:"link,omitempty"`
-	Label string `json:"label,omitempty"`
+	// ProjectTitle is what Title becomes when notify.content is lowered to
+	// project (a message sent with full only).
+	ProjectTitle string `json:"project_title,omitempty"`
+	Body         string `json:"body,omitempty"`
+	Link         string `json:"link,omitempty"`
+	Label        string `json:"label,omitempty"`
 }
 
 func (r chatRef) message() ChatMessage { return ChatMessage{ChatID: r.ChatID, ID: r.MessageID} }
@@ -106,7 +112,7 @@ func (s *Sender) ResolveChat(cfg wire.NotifyConfig, sessionID string) bool {
 	if sessionID == "" || cfg.Chat.URL == "" {
 		return true
 	}
-	return s.enqueue(job{cfg: cfg, n: wire.NotificationData{SessionID: sessionID}, op: opResolve})
+	return s.enqueue(job{cfg: cfg, session: sessionID, op: opResolve})
 }
 
 // Reconfigure takes notify config cfg. A chat URL other than the one
@@ -115,7 +121,8 @@ func (s *Sender) ResolveChat(cfg wire.NotifyConfig, sessionID string) bool {
 // recorded: a failure of the old URL says nothing about the new one. The
 // first config and disabling the chat keep it. Then, behind the pushes
 // queued before it, the chat messages sent through another chat URL are
-// forgotten, never edited through the old URL.
+// forgotten, never edited through the old URL, and what is kept of the
+// others is reduced to cfg.Content.
 func (s *Sender) Reconfigure(cfg wire.NotifyConfig) bool {
 	fp := chatFingerprint(cfg.Chat.URL)
 	s.mu.Lock()
@@ -125,7 +132,7 @@ func (s *Sender) Reconfigure(cfg wire.NotifyConfig) bool {
 	if changed {
 		s.record(wire.ChannelChat, nil)
 	}
-	return s.enqueue(job{cfg: cfg, op: opForget})
+	return s.enqueue(job{cfg: cfg, op: opConfig})
 }
 
 // chatLink is the link of a chat message of n: only a push of one session
@@ -137,7 +144,7 @@ func (s *Sender) chatLink(cfg wire.NotifyConfig, n wire.NotificationData) string
 	return PageURLOf(cfg.ClickPage, s.hostID, n)
 }
 
-// keepChatRef follows a push of n (labelled; sessions: a digest's) that
+// keepChatRef follows a push of n (composed; sessions: a digest's) that
 // made chat message m (zero: none): m is kept, then the older messages of
 // its sessions are deleted (a digest's are not). Worker only.
 func (s *Sender) keepChatRef(cfg wire.NotifyConfig, n wire.NotificationData, sessions []string, m ChatMessage) {
@@ -145,9 +152,8 @@ func (s *Sender) keepChatRef(cfg wire.NotifyConfig, n wire.NotificationData, ses
 	if key := ReplaceKey(n); !digest && key != "" {
 		sessions = []string{key}
 	}
-	fp := chatFingerprint(cfg.Chat.URL)
 	s.mu.Lock()
-	changed := s.forgetLocked(fp)
+	changed := s.adjustLocked(cfg)
 	var older []chatRef
 	if m.ID != "" && len(sessions) > 0 {
 		for _, r := range s.chatRefs {
@@ -157,8 +163,11 @@ func (s *Sender) keepChatRef(cfg wire.NotifyConfig, n wire.NotificationData, ses
 		}
 		r := chatRef{
 			Sessions: sessions, Digest: digest, ChatID: m.ChatID, MessageID: m.ID,
-			SentAt: time.Now().UnixMilli(), URLSHA256: fp, Title: n.Title, Body: n.Body,
+			SentAt: time.Now().UnixMilli(), URLSHA256: chatFingerprint(cfg.Chat.URL), Title: n.Title, ProjectTitle: n.ProjectTitle, Body: n.Body,
 			Link: s.chatLink(cfg, n),
+		}
+		if c := contentOf(cfg.Content); c != wire.ContentFull {
+			r.Content = c
 		}
 		if r.Link != "" {
 			r.Label = Text(cfg.Lang, PhraseOpen)
@@ -188,9 +197,8 @@ func (s *Sender) keepChatRef(cfg wire.NotifyConfig, n wire.NotificationData, ses
 // digest's whose sessions have all settled, are marked resolved and
 // forgotten. Worker only.
 func (s *Sender) resolveChatRefs(cfg wire.NotifyConfig, sessionID string) {
-	fp := chatFingerprint(cfg.Chat.URL)
 	s.mu.Lock()
-	changed := s.forgetLocked(fp)
+	changed := s.adjustLocked(cfg)
 	var done []chatRef
 	kept := s.chatRefs[:0]
 	for _, r := range s.chatRefs {
@@ -213,23 +221,29 @@ func (s *Sender) resolveChatRefs(cfg wire.NotifyConfig, sessionID string) {
 	}
 }
 
-// forgetChatRefs forgets the messages sent through another chat URL than
-// cfg's. Worker only.
-func (s *Sender) forgetChatRefs(cfg wire.NotifyConfig) {
+// adjustChatRefs is adjustLocked, saved. Worker only.
+func (s *Sender) adjustChatRefs(cfg wire.NotifyConfig) {
 	s.mu.Lock()
-	changed := s.forgetLocked(chatFingerprint(cfg.Chat.URL))
+	changed := s.adjustLocked(cfg)
 	s.mu.Unlock()
 	if changed {
 		s.saveChatRefs()
 	}
 }
 
-// forgetLocked drops the messages not sent through the chat URL of
-// fingerprint fp and reports whether there were any.
-func (s *Sender) forgetLocked(fp string) bool {
-	n := len(s.chatRefs)
+// adjustLocked drops the messages not sent through cfg's chat URL, reduces
+// what is kept of the others to cfg.Content and reports whether either
+// changed any.
+func (s *Sender) adjustLocked(cfg wire.NotifyConfig) bool {
+	n, fp, content := len(s.chatRefs), chatFingerprint(cfg.Chat.URL), contentOf(cfg.Content)
 	s.chatRefs = slices.DeleteFunc(s.chatRefs, func(r chatRef) bool { return r.URLSHA256 != fp })
-	return len(s.chatRefs) != n
+	changed := len(s.chatRefs) != n
+	for i, r := range s.chatRefs {
+		if less := r.reducedTo(content); less.Content != r.Content {
+			s.chatRefs[i], changed = less, true
+		}
+	}
+	return changed
 }
 
 // replaceChat deletes r, replaced by a newer message of its session. One

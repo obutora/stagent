@@ -123,7 +123,7 @@ func Discover(ctx context.Context, src Sources) (*Inventory, error) {
 		if !task.IsDir(c) {
 			continue
 		}
-		top := gitTop(c)
+		top := GitTop(c)
 		if top == "" || inv.known(top) {
 			continue
 		}
@@ -180,9 +180,9 @@ func (inv *Inventory) repo(path string) *Repo {
 	return nil
 }
 
-// gitTop is the nearest of dir and the directories above it that has a
+// GitTop is the nearest of dir and the directories above it that has a
 // .git, "" when none has.
-func gitTop(dir string) string {
+func GitTop(dir string) string {
 	for {
 		if hasGit(dir) {
 			return dir

@@ -19,6 +19,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 )
 
 var errClosed = errors.New("scrollback: closed")
@@ -52,6 +53,13 @@ type Store struct {
 	end     int64
 	err     error // sticky write error (e.g. disk full); writes become no-ops
 	errAt   int64 // stream offset where err began: later bytes were not stored
+
+	// The time index (index.go): the current segment's file, the
+	// terminal's size (0: not told yet) and when the last point was added.
+	idx        *os.File
+	cols, rows int
+	stamped    time.Time
+	now        func() time.Time
 }
 
 // Open creates (or empties) dir and returns a store keeping at most maxSegs
@@ -74,11 +82,11 @@ func open(dir string, maxSegs int, segSize int64) (*Store, error) {
 		return nil, err
 	}
 	for _, e := range entries {
-		if strings.HasSuffix(e.Name(), segExt) {
+		if ext := filepath.Ext(e.Name()); ext == segExt || ext == idxExt {
 			os.Remove(filepath.Join(dir, e.Name()))
 		}
 	}
-	return &Store{dir: dir, segSize: segSize, maxSegs: maxSegs}, nil
+	return &Store{dir: dir, segSize: segSize, maxSegs: maxSegs, now: time.Now}, nil
 }
 
 func (s *Store) segPath(start int64) string {
@@ -104,6 +112,7 @@ func (s *Store) Write(p []byte) (int, error) {
 				return n, err
 			}
 		}
+		s.stamp()
 		last := &s.segs[len(s.segs)-1]
 		chunk := p
 		if room := s.segSize - last.size; int64(len(chunk)) > room {
@@ -129,6 +138,7 @@ func (s *Store) fail(err error) {
 		s.cur.Close()
 		s.cur = nil
 	}
+	s.closeIndex()
 }
 
 // rotate closes the current segment, opens a new one at the stream end and
@@ -144,8 +154,10 @@ func (s *Store) rotate() error {
 	}
 	s.cur = f
 	s.segs = append(s.segs, segment{start: s.end})
+	s.openIndex()
 	for len(s.segs) > s.maxSegs {
 		os.Remove(s.segPath(s.segs[0].start))
+		os.Remove(s.idxPath(s.segs[0].start))
 		s.segs = s.segs[1:]
 	}
 	return nil
@@ -255,9 +267,18 @@ func readAt(path string, buf []byte, off int64) error {
 // output of a session whose holder has exited this way. A directory
 // without segments is an empty stream; a missing one is os.ErrNotExist.
 func ReadDir(dir string, before int64, maxBytes int) (data []byte, start, end, first int64, err error) {
-	entries, err := os.ReadDir(dir)
+	s, err := scan(dir)
 	if err != nil {
 		return nil, 0, 0, 0, err
+	}
+	return s.Read(before, maxBytes)
+}
+
+// scan is a closed store of the segments in dir.
+func scan(dir string) (*Store, error) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil, err
 	}
 	s := &Store{dir: dir, segSize: SegmentSize, err: errClosed}
 	for _, e := range entries {
@@ -277,7 +298,7 @@ func ReadDir(dir string, before int64, maxBytes int) (data []byte, start, end, f
 		s.end = s.segs[n-1].end()
 	}
 	s.errAt = s.end
-	return s.Read(before, maxBytes)
+	return s, nil
 }
 
 // Close closes the current segment; later writes are dropped. The files
@@ -290,6 +311,7 @@ func (s *Store) Close() error {
 		err = s.cur.Close()
 		s.cur = nil
 	}
+	s.closeIndex()
 	if s.err == nil {
 		s.err = errClosed
 		s.errAt = s.end

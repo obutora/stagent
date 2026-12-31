@@ -39,8 +39,10 @@ func (e *env) ompTarget() *target {
 // It forwards session events to `stagent hook omp` using Claude Code's event
 // names, and its question tool's (harness.Harness.QuestionTool: ask) call
 // and result as PreToolUse / PostToolUse (a question to the user and its
-// end). It never blocks omp: the hook runs detached, errors are swallowed,
-// and nothing happens when the binary is missing or omp is nested.
+// end). Each event carries omp's approval mode as permission_mode. The hook
+// runs detached and omp waits for a prompt's only (hookEnd); errors are
+// swallowed, and nothing happens when the binary is missing or omp is
+// nested.
 var ompExtensionSource = extension{
 	id: wire.HarnessOmp, name: "omp",
 	nested: `// omp marks every shell it spawns with OMPCODE=1; a nested omp started from
@@ -56,11 +58,23 @@ const nested = process.env.OMPCODE === "1";
     return false;
   }
 }
+
+// The approval mode in force, settings included (yolo unless the user chose
+// another); an omp without the method tells none.
+function approvalMode(ctx: any): string | undefined {
+  try {
+    return ctx?.getApprovalMode?.();
+  } catch {
+    return undefined;
+  }
+}
 `,
-	skip: "isSubSession(ctx)",
+	skip:    "isSubSession(ctx)",
+	payload: "    permission_mode: approvalMode(ctx),\n",
 	handlers: `  pi.on("session_start", (_event, ctx) => send("SessionStart", ctx));
   pi.on("session_switch", (_event, ctx) => send("SessionStart", ctx));
-  pi.on("before_agent_start", (event, ctx) => send("UserPromptSubmit", ctx, text(event?.prompt)));
+  // omp goes on once the state before the turn is recorded.
+  pi.on("before_agent_start", (event, ctx) => hookEnd(send("UserPromptSubmit", ctx, text(event?.prompt))));
   pi.on("agent_end", (event, ctx) => {
     // A continuation is already scheduled: not the end of the turn.
     if (event?.willContinue === true) return;

@@ -4,6 +4,8 @@ package daemon
 
 import (
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -252,5 +254,22 @@ func TestRunProblemAndBody(t *testing.T) {
 		if runProblem(wire.ScheduleRun{ScheduleTry: wire.ScheduleTry{Result: r}}) {
 			t.Errorf("%s is a problem", r)
 		}
+	}
+}
+
+// A schedule is called by its prompt's start unless the user names it: at
+// project its folder stands for it.
+func TestProjectContentSchedule(t *testing.T) {
+	e, reqs := startScheduleNotifyDaemon(t, tokyoNine.Add(-time.Minute), projectContent)
+	dir := filepath.Join(t.TempDir(), "proj")
+	if err := os.Mkdir(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	s := commandSchedule(dir, "exit 2", dailyNine())
+	s.Name = "secret plan for the launch"
+	id := e.create(s).Schedule.ID
+	e.runDay(0, 2)
+	if r := wantPush(t, reqs, "failure", notify.SequenceID("schedule_"+id), "Failed (exit code 2)"); r.title != "box · proj" {
+		t.Errorf("titled %q", r.title)
 	}
 }

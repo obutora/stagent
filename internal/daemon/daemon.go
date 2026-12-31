@@ -285,6 +285,13 @@ type Daemon struct {
 	autoNamed map[string]bool
 	settled   map[string]bool
 	muted     map[string]bool
+
+	// treeLocks: a lock for each work tree recorded or restored, by git
+	// directory; recordAfter: until when a directory's state is not
+	// recorded, as it took too long (turns.go).
+	treeLocks   map[string]chan struct{}
+	recordAfter map[string]time.Time
+
 	// groups: the groups of the live sessions the user placed (groups.go).
 	groups map[string][]wire.SessionGroup
 
@@ -513,6 +520,9 @@ func New(opts Options) (*Daemon, error) {
 		muted:     map[string]bool{},
 		groups:    map[string][]wire.SessionGroup{},
 		resumes:   map[string]*resumeRec{},
+
+		treeLocks:   map[string]chan struct{}{},
+		recordAfter: map[string]time.Time{},
 
 		delegations: delegations,
 	}
@@ -773,7 +783,8 @@ func (d *Daemon) serveConn(nc net.Conn) {
 // (or start one: stopped.claim), session.end, which ends a session,
 // session.end_later and session.end_cancel, which book or drop its end,
 // session.set_nickname, which names one, session.set_groups, which moves
-// them in the user's list, session.resume_at and
+// them in the user's list, session.restore_preview and session.restore,
+// which put the user's files back, session.resume_at and
 // session.resume_cancel, which book what is typed into one, relay.record
 // and relay.forget, which change the relay trace, delegation.answer,
 // which approves or refuses an agent's delegation request (ADR 0030),
@@ -801,6 +812,7 @@ func (d *Daemon) handle(ctx context.Context, cs *connState, m *wire.Msg) (any, e
 		wire.MethodStoppedRemove, wire.MethodStoppedClaim, wire.MethodStoppedUnclaim,
 		wire.MethodSessionEnd, wire.MethodSessionEndLater, wire.MethodSessionEndCancel, wire.MethodSessionSetNickname,
 		wire.MethodSessionSetMuted, wire.MethodSessionSetGroups,
+		wire.MethodSessionRestorePreview, wire.MethodSessionRestore,
 		wire.MethodSessionResumeAt, wire.MethodSessionResumeCancel,
 		wire.MethodRelayRecord, wire.MethodRelayForget,
 		wire.MethodDelegationAnswer, wire.MethodDelegationDispose,
@@ -1189,6 +1201,34 @@ func (d *Daemon) handle(ctx context.Context, cs *connState, m *wire.Msg) (any, e
 		}
 		return struct{}{}, d.endCancel(p)
 
+	// bridge → daemon (timeline)
+	case wire.MethodSessionTimeline:
+		var p wire.SessionRef
+		if err := rpc.Decode(m, &p); err != nil {
+			return nil, err
+		}
+		return d.timeline(p)
+	case wire.MethodSessionRestorePreview, wire.MethodSessionRestore:
+		var p wire.RestoreParams
+		if err := rpc.Decode(m, &p); err != nil {
+			return nil, err
+		}
+		// They run git for as long as the work tree takes; the connection's
+		// other requests go on.
+		if !d.goTracked(func() {
+			var res any
+			var err error
+			if m.Method == wire.MethodSessionRestore {
+				res, err = d.restore(p)
+			} else {
+				res, err = d.restorePreview(p)
+			}
+			cs.c.ReplyResult(m.ID, res, err)
+		}) {
+			return nil, wire.Errorf(wire.ErrUnavailable, "the daemon is stopping")
+		}
+		return rpc.Async, nil
+
 	// install / doctor → daemon
 	case wire.MethodDaemonStatus:
 		return d.status(), nil
@@ -1320,20 +1360,30 @@ func (d *Daemon) broadcastLocked(method string, params any) {
 
 // emitLocked appends an event to the log and pushes it to watchers.
 func (d *Daemon) emitLocked(sessionID, kind string, data any) wire.Event {
-	var raw json.RawMessage
-	if data != nil {
-		b, err := json.Marshal(data)
-		if err != nil {
-			panic(err)
-		}
-		raw = b
-	}
-	ev, err := d.log.Append(wire.Event{SessionID: sessionID, Kind: kind, Data: raw})
+	return d.emitAsLocked(sessionID, kind, data, data)
+}
+
+// emitAsLocked is emitLocked for an event the event log keeps less of
+// (logged) than the connected clients get (data).
+func (d *Daemon) emitAsLocked(sessionID, kind string, logged, data any) wire.Event {
+	ev, err := d.log.Append(wire.Event{SessionID: sessionID, Kind: kind, Data: eventData(logged)})
 	if err != nil {
 		d.logf("daemon: event log: %v", err)
 	}
+	ev.Data = eventData(data)
 	d.broadcastLocked(wire.NotifyEvent, ev)
 	return ev
+}
+
+func eventData(data any) json.RawMessage {
+	if data == nil {
+		return nil
+	}
+	b, err := json.Marshal(data)
+	if err != nil {
+		panic(err)
+	}
+	return b
 }
 
 // ---------------------------------------------------------------------------
@@ -1455,6 +1505,9 @@ func (d *Daemon) configSet(patch json.RawMessage) (wire.ConfigResult, error) {
 	}
 	if !wire.ValidExited(c.Notify.Reasons.Exited) {
 		return wire.ConfigResult{}, wire.Errorf(wire.ErrBadRequest, "notify.reasons.exited must be off, error or all")
+	}
+	if !wire.ValidContent(c.Notify.Content) {
+		return wire.ConfigResult{}, wire.Errorf(wire.ErrBadRequest, "notify.content must be minimal, project or full")
 	}
 	if cb := c.Notify.ClickBase; cb != "" {
 		if u, err := url.Parse(cb); err != nil || u.Scheme == "" {

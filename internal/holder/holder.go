@@ -102,13 +102,15 @@ type Holder struct {
 	// guard refuses connections from coding agents (nil: none).
 	guard *harness.Guard
 
-	pty   pty.PTY
-	scr   *screen.Screen
-	sb    *scrollback.Store // nil when the data directory is unusable
-	det   *detect.Detector
-	in    *inputQueue
-	link  *daemonLink
-	local *localTerm // nil when detached
+	pty pty.PTY
+	scr *screen.Screen
+	sb  *scrollback.Store // nil when the data directory is unusable
+	det *detect.Detector
+	in  *inputQueue
+	// answers checks the answers to menus (session.input with menu).
+	answers *menuAnswers
+	link    *daemonLink
+	local   *localTerm // nil when detached
 	// inputReplies are the chat messages (session.input) whose reply is
 	// still to be written: added to under mu while the session has not
 	// ended (addInputReply), waited for before the connections close, so a
@@ -185,7 +187,7 @@ func Run(ctx context.Context, o Options) (int, error) {
 	id := o.ID
 	if id == "" {
 		id = wire.NewSessionID()
-	} else if !validID(id) {
+	} else if !wire.ValidSessionID(id) {
 		return ExitUsage, fmt.Errorf("invalid session id %q (want 16 lowercase hex characters)", id)
 	}
 	h := &Holder{o: o, layout: l, id: id, atts: map[*attachment]struct{}{}, focus: map[any]struct{}{}, foregroundKick: make(chan struct{}, 1)}
@@ -282,6 +284,7 @@ func Run(ctx context.Context, o Options) (int, error) {
 			h.logf("stagent run: scrollback disabled: %v", err)
 		} else {
 			h.sb = sb
+			sb.Resize(cols, rows)
 		}
 	}
 	h.in = newInputQueue(p)
@@ -307,6 +310,8 @@ func Run(ctx context.Context, o Options) (int, error) {
 	h.prompt.shown = h.link.promptShown
 	h.question = newPromptWatch(h.scr.Lines, h.rules.questionMenu, h.link.questionGone)
 	h.in.menuUp = h.menuShown
+	h.answers = &menuAnswers{lines: h.scr.Lines}
+	h.in.menuTakes, h.in.menuTyped = h.answers.takes, h.answers.typed
 	// cvt.NewEmulator allocates a 4 MiB parser buffer that screen.New
 	// immediately shrinks; hand those pages back now instead of carrying
 	// them in RSS for the life of the session.
@@ -748,6 +753,9 @@ func (h *Holder) applySize(cols, rows, widthPx, heightPx int) {
 		return
 	}
 	h.det.Resized() // before the program sees the new size and redraws
+	if h.sb != nil {
+		h.sb.Resize(cols, rows) // what it writes next is for this size
+	}
 	h.sess.Cols, h.sess.Rows = cols, rows
 	h.cellW, h.cellH = cellW, cellH
 	widthPx, heightPx = h.pixelsLocked()
@@ -848,18 +856,6 @@ func (h *Holder) forwardSignal(s os.Signal) {
 	case wire.SignalTerminate:
 		h.pty.Signal(wire.SignalTerminate)
 	}
-}
-
-func validID(id string) bool {
-	if len(id) != 16 {
-		return false
-	}
-	for _, c := range id {
-		if !(c >= '0' && c <= '9' || c >= 'a' && c <= 'f') {
-			return false
-		}
-	}
-	return true
 }
 
 // buildEnv adds the session id (replacing one inherited from an enclosing

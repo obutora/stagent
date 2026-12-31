@@ -27,6 +27,11 @@ var qwenDaemon = daemonHarness{
 	watchPrompt:    true,
 	questionShown:  hookPermissionRequest,
 	idleEveryReply: true,
+	// auto is left to its classifier.
+	modes: map[string]string{
+		"default": wire.PermissionRead, "plan": wire.PermissionRead,
+		"auto_edit": wire.PermissionWrite, "yolo": wire.PermissionAll,
+	},
 }
 
 // replyIdleGrace: an idle_prompt of a harness with idleEveryReply counts

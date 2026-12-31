@@ -76,26 +76,29 @@ var DaemonMethods = map[string]bool{
 	MethodPresenceSet: true, MethodTaskList: true, MethodTaskSetup: true,
 	MethodScheduleList: true, MethodScheduleCreate: true, MethodScheduleRuns: true, MethodSchedulePreview: true,
 	MethodScheduleUpdate: true, MethodScheduleRemove: true, MethodSchedulePause: true, MethodScheduleResume: true,
-	MethodScheduleRunNow:      true,
-	MethodScheduleOutput:      true,
-	MethodSuggestionGet:       true,
-	MethodSuggestionConfigure: true,
-	MethodSuggestionRunNow:    true,
-	MethodSuggestionDismiss:   true,
-	MethodUsageGet:            true,
-	MethodStoppedRemove:       true,
-	MethodSessionSetNickname:  true,
-	MethodSessionSetMuted:     true,
-	MethodSessionSetGroups:    true,
-	MethodSessionResumeAt:     true,
-	MethodSessionResumeCancel: true,
-	MethodSessionEndLater:     true,
-	MethodSessionEndCancel:    true,
-	MethodRelayRecord:         true,
-	MethodDelegationAnswer:    true,
-	MethodDelegationGet:       true,
-	MethodDelegationList:      true,
-	MethodDelegationDispose:   true,
+	MethodScheduleRunNow:        true,
+	MethodScheduleOutput:        true,
+	MethodSuggestionGet:         true,
+	MethodSuggestionConfigure:   true,
+	MethodSuggestionRunNow:      true,
+	MethodSuggestionDismiss:     true,
+	MethodUsageGet:              true,
+	MethodStoppedRemove:         true,
+	MethodSessionSetNickname:    true,
+	MethodSessionSetMuted:       true,
+	MethodSessionSetGroups:      true,
+	MethodSessionResumeAt:       true,
+	MethodSessionResumeCancel:   true,
+	MethodSessionEndLater:       true,
+	MethodSessionEndCancel:      true,
+	MethodSessionTimeline:       true,
+	MethodSessionRestorePreview: true,
+	MethodSessionRestore:        true,
+	MethodRelayRecord:           true,
+	MethodDelegationAnswer:      true,
+	MethodDelegationGet:         true,
+	MethodDelegationList:        true,
+	MethodDelegationDispose:     true,
 }
 
 // HolderMethods are forwarded by the bridge to the session's holder.
@@ -287,6 +290,10 @@ type InputParams struct {
 	// attach`): it counts as Session.LastLocalInputAt and its focus
 	// reports set Session.Focused. The app never sets it.
 	Local bool `json:"local,omitempty"`
+	// Menu is the menu on the screen the input answers, as the client read
+	// it: the text from the top of its dialog to its last option. Nothing
+	// is written (ErrMenuChanged) unless the holder's screen shows it.
+	Menu string `json:"menu,omitempty"`
 }
 
 // KeySequences maps session.input key names to the bytes sent to the PTY.

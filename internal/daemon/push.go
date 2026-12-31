@@ -32,7 +32,8 @@ const (
 // program not started through stagent) and pushes it when it qualifies
 // (see above). push, when non-nil, replaces the pushed copy. Both carry
 // the session id. The pushed copy names the session by its task and its
-// sessionLabel, or by its nickname alone when it has one. A muted session
+// sessionLabel, or by its nickname alone when it has one; at
+// notify.content project by projectLabelLocked. A muted session
 // (session.set_muted) raises neither.
 func (d *Daemon) notifyLocked(s *session, n wire.NotificationData, push *wire.NotificationData) {
 	if quietInRuns(s, n.Reason) || s != nil && s.s.Muted {
@@ -53,6 +54,7 @@ func (d *Daemon) notifyLocked(s *session, n wire.NotificationData, push *wire.No
 	if s.s.Nickname != "" {
 		p.Title, p.TaskLabel = s.s.Nickname, ""
 	}
+	p.ProjectTitle = d.projectLabelLocked(s)
 	cfg := d.eff.Notify
 	if !notify.Enabled(cfg) || !notify.Wants(cfg, p) || cfg.SkipWhenClaudeAppNotifies && s.remoteControl {
 		return

@@ -53,16 +53,24 @@ func (d *Daemon) hookEvent(cs *connState, id *int64, p wire.HookEventParams) (an
 		cx = d.readCodexChildren(p, pl)
 	}
 
+	turn := d.readCodexTurn(p, pl)
+	var facts *wire.ApprovalFacts
+	if eff.approval || eff.permissionCheck {
+		facts = d.approvalFacts(p, pl)
+	}
 	d.mu.Lock()
 	s := d.hookSessionLocked(p, pl)
 	changed := false
+	var turnBefore chan struct{}
 	if s != nil {
+		turnBefore = s.recording
 		s.hookGen++
 		s.stopReplyIdle() // any hook of the session voids its idle_prompt
 		s.remoteControl = p.RemoteControl
 		// A child's hook tells nothing of the agent's conversation.
 		if !isChildHook(eff.event) {
 			changed = d.hookMetaLocked(s, p.Harness, pl)
+			changed = d.hookPermissionLocked(cs, s, p.Harness, eff.event, pl, turn) || changed
 		}
 		// Any other hook tells that the latest check went by without
 		// its menu (the call ran, the turn moved on).
@@ -115,7 +123,7 @@ func (d *Daemon) hookEvent(cs *connState, id *int64, p wire.HookEventParams) (an
 		// Its menu, if it comes, is told by the harness's notification,
 		// or by the screen for a harness that sends none (menuOnScreen).
 		if s != nil {
-			s.checkTool, s.checkInput = pl.ToolName, pl.ToolInput
+			s.checkTool, s.checkInput, s.checkFacts = pl.ToolName, pl.ToolInput, facts
 			if daemonHarnesses[p.Harness].menuOnScreen && s.s.ScheduleID == "" {
 				d.startCheckWatchLocked(s, p.Harness)
 			}
@@ -126,7 +134,7 @@ func (d *Daemon) hookEvent(cs *connState, id *int64, p wire.HookEventParams) (an
 		// is one of a schedule run's session: nobody watches it, and claude
 		// -p refuses the tool once the hook returns.
 		if s != nil && s.s.ScheduleID == "" {
-			ap = d.newApprovalLocked(s, p.Harness, pl, now, 0)
+			ap = d.newApprovalLocked(s, p.Harness, pl, facts, now, 0)
 			s.track = s.track.hookState(wire.StateNeedsApproval, now)
 			changed = d.recomputeLocked(s, false) || changed
 		}
@@ -171,7 +179,7 @@ func (d *Daemon) hookEvent(cs *connState, id *int64, p wire.HookEventParams) (an
 	if eff.turnComplete {
 		if s != nil {
 			d.cancelApprovalsLocked(s.s.ID) // the turn ended without them
-			s.checkTool, s.checkInput = "", nil
+			s.checkTool, s.checkInput, s.checkFacts = "", nil, nil
 			if m := firstNonBlank(pl.LastAssistantMessage, pl.Message); m != "" {
 				s.s.LastMessage = clipLine(m, 120)
 				changed = true
@@ -196,7 +204,17 @@ func (d *Daemon) hookEvent(cs *connState, id *int64, p wire.HookEventParams) (an
 	if changed && s != nil {
 		d.sessionChangedLocked(s)
 	}
+	// The hook started a turn, or tells of the prompt of one that its typing
+	// started: the agent goes on once the state before it is recorded
+	// (turns.go).
+	var recording chan struct{}
+	if s != nil && (s.recording != turnBefore || eff.event == hookUserPromptSubmit) {
+		recording = s.recording
+	}
 	d.mu.Unlock()
+	if recording != nil {
+		<-recording
+	}
 
 	if ap == nil || ap.hold == nil {
 		return struct{}{}, nil
@@ -284,6 +302,11 @@ type daemonHarness struct {
 	// the end of every reply of its model, also amid a turn; only one that
 	// comes alone counts (replyIdleLocked).
 	idleEveryReply bool
+	// modes are the modes the harness's hooks report as permission_mode,
+	// with what the agent does without asking in each (permission.go). A
+	// mode that is not here is one whose scope cannot be told; nil: the
+	// hooks report none, or one that does not tell (Codex).
+	modes map[string]string
 	// children: how the agent's children (background subagents) are
 	// known (children.go); wakesForChildren: the agent takes a turn of
 	// its own when they are done.
@@ -339,12 +362,16 @@ func (d *Daemon) hookMetaLocked(s *session, harnessID string, pl hookPayload) bo
 // watches for the permission menu meanwhile (prompt.go): watch gen, which
 // saw the menu come already (holder.prompt_shown), or else a new one; a
 // Codex or Copilot CLI approval also closes on output activity or Stop.
-func (d *Daemon) newApprovalLocked(s *session, harnessID string, pl hookPayload, now int64, gen int64) *approval {
+// facts are the hook's (approvalFacts), for an approval it names itself.
+func (d *Daemon) newApprovalLocked(s *session, harnessID string, pl hookPayload, facts *wire.ApprovalFacts, now int64, gen int64) *approval {
 	tool, input := pl.ToolName, pl.ToolInput
 	if tool == "" && len(input) == 0 {
 		tool, input = s.checkTool, s.checkInput
+		if s.checkFacts != nil {
+			facts = s.checkFacts
+		}
 	}
-	s.checkTool, s.checkInput = "", nil
+	s.checkTool, s.checkInput, s.checkFacts = "", nil, nil
 	summary := approvalSummary(tool, input)
 	if summary == "" {
 		summary = clipLine(strings.TrimSpace(pl.Message), 120)
@@ -357,10 +384,13 @@ func (d *Daemon) newApprovalLocked(s *session, harnessID string, pl hookPayload,
 			ToolName:  tool,
 			Summary:   summary,
 			CreatedAt: now,
+			Facts:     facts,
 		},
 	}
 	d.approvals[ap.a.RequestID] = ap
-	d.emitLocked(s.s.ID, wire.EventApprovalRequested, ap.a)
+	logged := ap.a
+	logged.Facts = nil
+	d.emitAsLocked(s.s.ID, wire.EventApprovalRequested, logged, ap.a)
 	if h, _ := harness.Lookup(harnessID); h.HookHeldForPrompt {
 		ap.hold = make(chan struct{})
 	}

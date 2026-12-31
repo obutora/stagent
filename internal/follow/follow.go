@@ -215,7 +215,7 @@ func parseArgs(args []string, stderr io.Writer) (session string, ok bool) {
 	}
 	set := false
 	fs.Visit(func(f *flag.Flag) { set = set || f.Name == "session" })
-	if set && !validSessionID(session) {
+	if set && !wire.ValidSessionID(session) {
 		fmt.Fprintf(stderr, "stagent follow: invalid session id %q (want 16 lowercase hex characters)\n", session)
 		return "", false
 	}

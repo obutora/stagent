@@ -95,8 +95,8 @@ func (e *env) hookCommand(f hookFile) string {
 		if !f.sessionShell {
 			return `"` + bin + `" hook ` + id
 		}
-		if strings.ContainsAny(bin, " \t'\"`$&|;,(){}[]@#<>%^") {
-			return "& '" + strings.ReplaceAll(bin, "'", "''") + "' hook " + id
+		if strings.ContainsAny(bin, " \t\"`$&|;,(){}[]@#<>%^"+psQuotes) {
+			return "& " + psQuote(bin) + " hook " + id
 		}
 		return bin + " hook " + id
 	}

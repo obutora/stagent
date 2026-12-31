@@ -3,6 +3,39 @@
 Each release's section is its GitHub release notes (`scripts/release.sh`
 publishes it with the binaries).
 
+## 0.41.0
+
+### Added
+
+- Playback (`session.timeline`): a session's output is kept with the times it
+  was written, so the phone app plays it back and jumps between the agent's
+  turns. A session started before the update has no times.
+- Restoring the files to before a turn (`session.restore_preview`,
+  `session.restore`): when a turn starts in a git work tree, stagent records
+  the files, and the app puts them back after showing what would change. The
+  index, HEAD and the branches are not touched, and a restore can be taken
+  back. The records are refs in your repository under `refs/stagent/`: they
+  go with the session's output or with `uninstall --level purge`, and `git
+  push --mirror` sends them too.
+- What push notifications carry (`notify.content`): only that something
+  happened, up to the project's name, or up to the question. The default is
+  everything, as before.
+- What an agent may do without asking (`Session.permission`), read from how
+  it was started and from what it reports, with what that is based on.
+- The facts of an approval (`Approval.facts`): the command or the files, and
+  where.
+- `uninstall --unless-running` changes nothing while a session runs, and
+  names the ones that do.
+
+### Changed
+
+- An answer to a menu can name the menu it is for (`session.input`'s
+  `menu`). When another one is on the screen, or it was just answered,
+  nothing is written.
+- omp, Pi and OpenCode wait for the record of the files before a turn's
+  first tool runs, as the other agents do. It is given up after 2.5 seconds.
+- `uninstall --level purge` also deletes stagent's refs in your repositories.
+
 ## 0.40.0
 
 ### Changed

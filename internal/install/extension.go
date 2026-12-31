@@ -2,6 +2,7 @@ package install
 
 import (
 	"bytes"
+	"strconv"
 	"strings"
 )
 
@@ -9,7 +10,8 @@ import (
 // stagent's that runs `stagent hook <id>` itself. The extensions share
 // their header, helpers and the way they send an event; each harness adds
 // how it tells a session that is not the user's and which of its events it
-// reports.
+// reports. The harness waits on none of the hooks but the one of a prompt
+// (hookEnd): the daemon records the files before the turn until it returns.
 
 // extensionTarget is the extension file of stagent's at path that harness
 // id (omp, Pi) loads, written as source.
@@ -83,7 +85,8 @@ func (x extension) source() string {
 		b.WriteString(x.local + "\n")
 	}
 	b.WriteString(extensionRemember + "\n")
-	b.WriteString("function send(event: string, ctx: any, message?: string, tool?: { name: string; input: unknown }): void {\n")
+	b.WriteString(extensionHookEnd + "\n")
+	b.WriteString("function send(event: string, ctx: any, message?: string, tool?: { name: string; input: unknown }): any {\n")
 	b.WriteString("  if (" + x.skip + ") return;\n")
 	b.WriteString(`  remember(ctx);
   const bin = stagentBin();
@@ -111,6 +114,7 @@ func (x extension) source() string {
     child.stdin.on("error", () => {});
     child.stdin.end(JSON.stringify(payload));
     child.unref();
+    return child;
   } catch {}
 }
 
@@ -132,6 +136,23 @@ export default function (pi) {
 	b.WriteString("}\n")
 	return b.String()
 }
+
+// extensionHookEnd waits for a hook that send started, no longer than the
+// harnesses with hooks of their own wait for theirs (hookTimeoutSec).
+var extensionHookEnd = `// Resolves when the hook ended, or after a while.
+function hookEnd(child: any): Promise<void> | undefined {
+  if (!child) return undefined;
+  return new Promise((resolve) => {
+    const timer = setTimeout(resolve, ` + strconv.Itoa(hookTimeoutSec*1000) + `);
+    const end = () => {
+      clearTimeout(timer);
+      resolve();
+    };
+    child.on("error", end);
+    child.on("exit", end);
+  });
+}
+`
 
 // extensionHelpers finds stagent's binary (none when it is missing) and
 // takes the text of a prompt and of the assistant's last message.

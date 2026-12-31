@@ -196,3 +196,61 @@ func waitTitle(t *testing.T, c *testClient, id, title string) {
 		time.Sleep(10 * time.Millisecond)
 	}
 }
+
+// An answer to a menu is written only on that menu: not once more while
+// the program still shows it, nor on the next one, which takes the same
+// keys. The refused one writes nothing.
+func TestAnswerGoesOnlyToItsMenu(t *testing.T) {
+	l := isolate(t)
+	menu := func(command string) string {
+		return "────────────────────────────\r\n Bash command\r\n " + command +
+			"\r\n Do you want to proceed?\r\n ❯ 1. Yes\r\n   2. No\r\n\r\n Esc to cancel"
+	}
+	dir := t.TempDir()
+	// The next prompt is drawn only when the test says so.
+	id, done := startDetached(t, l, 60, 30, "sh", "-c", `stty -echo -icanon
+printf '\033[2J\033[H%s\033]0;first\007' "$1"
+a=$(dd bs=1 count=1 2>/dev/null)
+printf '\033]0;answered\007'
+while [ ! -e "$0/next" ]; do sleep 0.02; done
+printf '\033[2J\033[H%s\033]0;second\007' "$2"
+b=$(dd bs=1 count=1 2>/dev/null)
+printf 'got<%s%s>END' "$a" "$b"`, dir, menu("ls"), menu("ls -la"))
+	c := dialHolder(t, l, id)
+	from := 0
+	if err := c.call(t, wire.MethodSessionAttach, wire.AttachParams{ID: id, Mode: wire.AttachRaw}, nil); err != nil {
+		t.Fatal(err)
+	}
+	answer := func(menu, key string) string {
+		return errCode(c.call(t, wire.MethodSessionInput, wire.InputParams{ID: id, Text: key, Menu: menu}, nil))
+	}
+	// As a client of another width reads it: wrapped, without the rule.
+	first := "Bash command\nls\nDo you want\nto proceed?\n❯ 1. Yes\n2. No"
+	second := strings.Replace(first, "ls", "ls -la", 1)
+	waitTitle(t, c, id, "first")
+	if code := answer(second, "x"); code != wire.ErrMenuChanged {
+		t.Fatalf("an answer to a menu not on the screen: %q", code)
+	}
+	if code := answer(first, "1"); code != "" {
+		t.Fatalf("the answer: %q", code)
+	}
+	waitTitle(t, c, id, "answered")
+	if code := answer(first, "x"); code != wire.ErrMenuChanged {
+		t.Fatalf("a second answer before the next menu is drawn: %q", code)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "next"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	waitTitle(t, c, id, "second")
+	if code := answer(first, "x"); code != wire.ErrMenuChanged {
+		t.Fatalf("an answer to the menu before: %q", code)
+	}
+	if code := answer(second, "2"); code != "" {
+		t.Fatalf("the answer to the next menu: %q", code)
+	}
+	out := c.outputUntil(t, &from, "END")
+	if !bytes.HasSuffix(out, []byte("got<12>END")) {
+		t.Fatalf("the program read %q", out[max(0, bytes.LastIndex(out, []byte("got<"))):])
+	}
+	waitExit(t, done)
+}

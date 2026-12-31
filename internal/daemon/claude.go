@@ -20,6 +20,12 @@ var claudeDaemon = daemonHarness{
 	questionShown:    hookPermissionRequest,
 	children:         childrenListed,
 	wakesForChildren: true,
+	// auto is left to its classifier, and plan runs commands without
+	// asking once bypassPermissions is on offer (hookPermissionLocked).
+	modes: map[string]string{
+		"default": wire.PermissionRead, "dontAsk": wire.PermissionRead,
+		"acceptEdits": wire.PermissionWrite, "bypassPermissions": wire.PermissionAll,
+	},
 	limitStop: &limitStopReader{
 		onHook: func(event string, pl hookPayload) bool {
 			return event == hookStopFailure && rawString(pl.Error) == "rate_limit"

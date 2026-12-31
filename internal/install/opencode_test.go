@@ -215,6 +215,7 @@ async function until(n) {
 }
 let cleanup;
 const ctx = {
+  tool: { hook: async () => {} },
   event: {
     subscribe: () =>
       (async function* () {

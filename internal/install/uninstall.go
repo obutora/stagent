@@ -18,6 +18,9 @@ type UninstallReport struct {
 	Removed   []string  `json:"removed"`
 	Failed    []Failure `json:"failed"`
 	Remaining []Finding `json:"remaining"`
+	// Running are the sessions that kept `--unless-running` from changing
+	// anything; absent when it uninstalled.
+	Running []RunningSession `json:"running,omitempty"`
 }
 
 type Step struct {
@@ -42,12 +45,24 @@ func (r *UninstallReport) step(action, target string, err error) bool {
 	return err == nil
 }
 
+// uninstallUnlessRunning uninstalls, or changes nothing and names the live
+// sessions when there are any. No level ends a session on Linux and macOS,
+// but purge deletes the socket its holder answers on: the agent runs on
+// where nobody can reach it. On Windows stopping the service and deleting
+// the tasks can end sessions too.
+func (e *env) uninstallUnlessRunning(levelName string, uploads, linger bool) *UninstallReport {
+	if running := e.runningSessions(); len(running) > 0 {
+		return &UninstallReport{Level: levelName, Steps: []Step{}, Removed: []string{}, Failed: []Failure{}, Remaining: []Finding{}, Running: running}
+	}
+	return e.uninstall(levelName, uploads, linger)
+}
+
 // uninstall runs the cumulative levels stop ⊂ unhook ⊂ purge. linger
 // (purge only) also turns lingering off when stagent turned it on; purge
 // always undoes stagent's .wslconfig edit (WSL を動かし続ける).
 func (e *env) uninstall(levelName string, uploads, linger bool) *UninstallReport {
 	level := levelNames[levelName]
-	r := &UninstallReport{Level: levelName, Steps: []Step{}, Removed: []string{}, Failed: []Failure{}}
+	r := &UninstallReport{Level: levelName, Steps: []Step{}, Removed: []string{}, Failed: []Failure{}, Remaining: []Finding{}}
 	// Live sessions, for naming what holds files a purge cannot delete.
 	sessions, _ := e.daemon.Sessions()
 
@@ -65,6 +80,8 @@ func (e *env) uninstall(levelName string, uploads, linger bool) *UninstallReport
 			r.step("disable-linger", lingerTarget, e.disableLinger())
 		}
 		e.revertWSL(r)
+		// Before the notes that name the repositories go.
+		r.Remaining = e.forgetRepos(r)
 		e.purge(r, sessions, uploads)
 	} else if e.haveM || e.dirty {
 		if err := e.saveManifest(); err != nil {
@@ -72,7 +89,6 @@ func (e *env) uninstall(levelName string, uploads, linger bool) *UninstallReport
 		}
 	}
 
-	r.Remaining = []Finding{}
 	for _, a := range e.inventory(uploads) {
 		if a.level <= level {
 			r.Remaining = append(r.Remaining, a.Finding)

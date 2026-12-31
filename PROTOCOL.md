@@ -27,8 +27,10 @@ Error codes: `bad_request`, `unknown_method`, `not_found`, `unsupported`,
 `not_size_owner`, `not_configured`, `menu_open`, `foreign_owner`,
 `agent_refused`, `not_clean`, `busy`, `refused`, `in_use`, `paste_by_hand`,
 `repo_missing`, `too_large`, `not_in_session`, `too_many`, `conflict`,
-`permission_escalation`, `closed`.
+`permission_escalation`, `closed`, `changed`, `menu_changed`.
 
+`changed` (since 0.41.0): `session.restore` found the work tree not as its
+preview showed it; nothing was restored.
 `not_clean`: `task.remove` found uncommitted changes and no `force`.
 `refused`: `task.remove` or `worktree.remove` found a refusal reason
 (`refusals[]` of the dry run, since 0.19.0), which neither `force` nor
@@ -64,6 +66,7 @@ the connection; the daemon refuses `config.set`, `presence.set`,
 `notify.test`, `daemon.shutdown`, `session.set_nickname` (since 0.29.0),
 `session.end_later`, `session.end_cancel`, `session.set_muted` and
 `browser.open` (since 0.32.0), `session.set_groups` (since 0.37.0),
+`session.restore_preview` and `session.restore` (since 0.41.0),
 the methods that change tasks
 (`task.register`, `task.progress`, `task.forget`, `task.setup`,
 `task.await_setup`) and those that change
@@ -73,7 +76,7 @@ schedules (`schedule.create`, `schedule.update`, `schedule.remove`,
 since 0.38.0) and
 `delegation.answer` and `delegation.dispose` (since 0.31.0), and serves the rest (`hook.event`,
 `holder.*`, reads, `task.list`, `schedule.list`, `schedule.runs`,
-`schedule.preview`, `schedule.output`, `suggestion.get`, `delegation.get`,
+`schedule.preview`, `schedule.output`, `session.timeline`, `suggestion.get`, `delegation.get`,
 `delegation.list`). `delegation.open` is the one method it serves only to
 such a connection, from an agent running in a stagent session (ADR 0030,
 see "Delegation requests"). The daemon decides
@@ -155,7 +158,9 @@ created its stdin pipe — the app — ends.
   only on hosts that announce it. `relay` is the other one: a relay
   involves a second host, which the app may not have opened (and so not
   updated) since it got a new pin, so the relay sheet offers as source and
-  target only hosts whose last `hello` announced it. Whether a key is
+  target only hosts whose last `hello` announced it. `timeline` (since
+  0.41.0) is announced on every OS: without it the app offers no timeline.
+  Whether a key is
   present is checked only for `host_id`.
 
 ## Methods
@@ -2512,7 +2517,7 @@ not decode. An older stagent answers `host_screen.keyframe`
 | `session.info` | `{id}` | `Session` |
 | `session.attach` | `{id, mode: "raw"\|"screen", fps?, since?}` | `{cols, rows, width_px?, height_px?, mode, offset, resumed, id?}` then `output` / `resize` / `closed` notifications |
 | `session.detach` | `{id}` | `{}` |
-| `session.input` | `{id, text?, paste?, keys?[], submit?, local?}` | `{}`; `menu_open` for a chat message (`paste` and `submit`) while a menu is on the screen, or one shown before the message's turn to be written |
+| `session.input` | `{id, text?, paste?, keys?[], submit?, local?, menu?}` | `{}`; `menu_changed` when `menu` (since 0.41.0) is not on the screen, or was just answered; `menu_open` for a chat message (`paste` and `submit`) while a menu is on the screen, or one shown before the message's turn to be written |
 | `session.resize` | `{id, cols, rows, width_px?, height_px?, force?}` | `{}`; `not_size_owner` for a passthrough session without `force`; `bad_request` for a size under 1 or negative pixels |
 | `session.scrollback` | `{id, before?, max_bytes?}` | `{data, start, end, first}` |
 | `session.signal` | `{id, signal: "interrupt"\|"terminate"\|"kill"\|"hangup"}` | `{}` |
@@ -2669,6 +2674,30 @@ at a terminal sends: `stagent attach`, and the desktop app's terminal tab
 `ESC [ O`) set `focused` for as long as its connection lasts. Replies and
 approvals sent from the app's chat view never set it.
 
+An answer to a menu names the menu it is for (`menu`, since 0.41.0, #2501):
+the rows of the menu as the client reads them off its own copy of the
+screen, from the top of its dialog to its last option, options and cursor
+included, joined with line breaks. That copy lags behind the holder's, and
+the next menu takes the same keys — claude shows the prompts of parallel
+tool calls one after the other — so an answer without it may land on a menu
+nobody has read. With it nothing is written, and the request fails with
+`menu_changed`, unless the holder's screen shows those rows; the holder
+looks when the request comes and again right before writing it, so such a
+request is answered only once it is written or dropped. Only what every
+terminal emulator agrees on is compared: letters, digits, ASCII signs and
+the marks `❯ › ✓ ✔ ☐ ☑ ☒ ○ ◉`, without blanks, rules, frames, emoji and
+combining marks (a decomposed Hangul syllable's vowel and final too); so the
+client's size and wrapping do not matter. An answer to a menu that keys were
+just written to — another client's answer, or anything typed at a terminal
+or sent without `menu` — is refused too while the screen stays as it was
+(digits aside: a clock may run) for up to 3 s: the program has not drawn yet
+what those keys led to. Input without `menu` is only noted for that, never
+refused itself. An answer sent as several
+requests names the menu in the first one only and sends the others once
+that one succeeded. A highlight drawn in colour alone (OpenCode) is not
+compared, nor can two prompts of the very same text be told apart once the
+rest of the screen moved on. Older holders ignore `menu` and write.
+
 A passthrough session started with `stagent run --handoff` changes its
 `mode` to `detached` when its local terminal hangs up (see "Command-line
 tools"); `session.updated` reports it. From then on the app owns the size
@@ -2724,7 +2753,8 @@ after the menu went drops the held `\r`, leaving the message in the
 program's input box (terminal query replies and focus or mouse reports do
 not count). The request has already succeeded in that case — the paste was
 written; sending it again would type the message twice. `text`/`keys`
-input (answers to menus, editing keys) is never refused or held. Protocol
+input (answers to menus, editing keys) is never held, and refused only
+when it names its menu (`menu`, below). Protocol
 stays 1: older holders write chat messages regardless, 0.7.x holders
 answer a chat message once it is queued and write its text without
 looking again, and holders before #440 refuse and hold only on approval
@@ -2757,6 +2787,9 @@ max 1 MiB.
 | `session.resume_cancel` | `{id}` | `{}` — drops the session's booking, or the result of its last one (since 0.31.0); `not_found` for an unknown session; refused with `agent_refused` to a coding agent's process tree |
 | `session.end_later` | `{id, after_ms}` | `{ends_at}` — books (again) the end of a live session `after_ms` (1 to 3600000) from now, by the host's clock; `ends_at` (unix ms) is also `Session.ends_at` (since 0.32.0, see "Closing with undo"); `bad_request` for an `after_ms` out of range, `not_found` for a session not live; refused with `agent_refused` to a coding agent's process tree |
 | `session.end_cancel` | `{id}` | `{}` — drops the session's booked end (nothing for a session with none; since 0.32.0); `not_found` for a session not live; refused with `agent_refused` to a coding agent's process tree |
+| `session.timeline` | `{id}` | `{first, end, points[], sizes[], turns[], restores[]}` — when the session's retained output was written, the terminal's sizes and its agent's turns (since 0.41.0, `timeline`; see "Timeline"); `not_found` for a session the daemon does not list |
+| `session.restore_preview` | `{id, turn? \| restore?}` | `{worktree, files[], total, inexact[], left[], blocked[], token}` — what `session.restore` would change; changes no file (since 0.41.0, see "Timeline"); refused with `agent_refused` to a coding agent's process tree |
+| `session.restore` | `{id, turn? \| restore?, token}` | `{restore, total}` — puts the work tree back to its state before the turn, or before the restore (since 0.41.0, see "Timeline"); `busy`, `changed`, `refused`; refused with `agent_refused` to a coding agent's process tree |
 | `task.list` | – | `{tasks[]}` — every task, in the order they were created (see "Tasks") |
 | `task.setup` | `{id, hash, run?}` | `{}`; runs (`run`) or skips the `scripts.setup` a preparing task waits on (`Task.setup_pending`, named by its `hash`; see "Creating a task"); refused with `agent_refused` to a coding agent's process tree |
 | `schedule.list` | – | `{schedules[]}` — every schedule as `ScheduleEntry`, in the order they were created (see "Schedules"; `schedules`) |
@@ -2896,7 +2929,8 @@ since 0.29.0) is named by it alone, in place of its task and title:
 `<label> · <nickname>` (e.g. `開発機 · ビルド係`), and a digest lists it
 by its nickname too. The in-app `notification` event keeps the plain
 title; the app names the session by the nickname of its `session_id`
-itself when it shows one.
+itself when it shows one. With a lower `notify.content` a push has none
+of these names, see "What a push carries".
 
 A notification about one session carries its `session_id`. On ntfy its
 sequence ID (`X-Sequence-ID`) is the session id — or, for an id outside
@@ -3351,6 +3385,101 @@ A stagent before 0.32.0 sends no `ends_at` and answers both methods
 `unknown_method`; the app then hangs the shell up at once, and the close
 cannot be taken back. No capability announces them (see "Versions and
 compatibility").
+
+#### Timeline (`session.timeline`, `session.restore_preview`, `session.restore`)
+
+(Since 0.41.0, #1971, every OS; capability `timeline`.) The app plays a
+session's retained output back as it was written (巻き戻し) and puts the
+files back to what they were before a turn of its agent
+(ターンの前に戻す).
+
+`session.timeline {id}` → `{first, end, points: [{offset, at}], sizes:
+[{offset, cols, rows}], turns: [{turn, start_offset, end_offset?,
+started_at, ended_at?, restorable?}], restores: [{restore, at, turn?,
+undoes?, worktree}]}`. The bytes themselves come from `session.scrollback`, whose
+offsets these are; `first` and `end` bound them.
+
+- `points`: the output from `offset` on was written at `at`. The holder adds
+  one when it writes output a second or more after the last, so there is at
+  most one a second, and none while nothing is written.
+- `sizes`: the terminal had `cols` × `rows` from `offset` on. The first one
+  is at or before the first retained byte.
+- Both are files beside the output's segments and go with them. A session
+  whose holder is older than 0.41.0 has neither (`points` and `sizes`
+  empty): it was started before the update.
+- `turns`: one from the session's change to `working` to its change to
+  `idle` (or its end). `needs_approval`, and `waiting_input` for a question,
+  are part of it. An agent whose hooks tell of its prompts starts a turn by
+  those, not by output alone (typing is output too); without such hooks,
+  output counts once something was typed, so a start-up screen or a redraw
+  is no turn. `end_offset` and `ended_at` are absent while it goes on.
+  Its start may lie before `first`; one whose output is gone is not listed.
+  Shells have none.
+
+**What is recorded.** When a turn starts in a git work tree, the daemon
+records the files' state before the hook that told of the turn's prompt
+returns, and every harness waits for that hook (omp, Pi and OpenCode through
+stagent's extension; OpenCode before the turn's first tool runs): it
+runs `git add -A` on a copy of the index (`GIT_INDEX_FILE`) and makes a
+commit of its tree at `refs/stagent/turns/<session>/<turn>`. The index, HEAD
+and the files are not touched, and git's hooks do not run. Tracked and
+untracked files are in it; ignored files, submodules' contents and other
+repositories inside the work tree are not. Nothing is recorded
+(`restorable` absent) outside git, when the changed and untracked files
+pass 100 MiB, or when it takes longer than 2.5 seconds (the directory is
+then left alone for 10 minutes; not when the time went into waiting for a
+preview or a restore). The commit's message notes what its tree cannot tell:
+the other repositories inside the work tree, the ignore rules outside it
+(`.git/info/exclude`, `core.excludesFile`) and, where git converts files
+(`core.autocrlf`, attributes), the files' sizes. The states are deleted after
+`retention.scrollback_days`, with the session's output, and by `uninstall
+--level purge`. They are the user's files: `git push --mirror` sends these refs too.
+
+**Restoring.** `turn` names the state before that turn, `restore` the one a
+restore replaced (which takes it back); give one of them.
+`session.restore_preview` answers
+
+- `files`: `{path, change: "modify" | "create" | "delete"}`, `total` of them
+  (at most 1000 are listed);
+- `inexact`: `[path]`, those of the files that come back with other bytes
+  than they had, because git converts line endings or a filter dropped
+  something when they were recorded (at most 1000);
+- `left`: `{path, why}`, files that differ and stay as they are:
+  `submodule`, `ignored` (not in the state because it was ignored then, so
+  it may have been there), `hidden` (sparse checkout, assume-unchanged),
+  `other_repository` (a directory that was a repository of its own then, whose
+  files are in no state);
+- `blocked`: `{path, why}`, files that keep the restore from being done:
+  `in_the_way` (a directory with ignored files where a file goes, a socket),
+  `other_repository`;
+- `token`, which `session.restore` needs. It answers `changed` when the work
+  tree is not what the preview showed any more, and `refused` while
+  `blocked` is not empty.
+
+`session.restore` changes files only: HEAD, the branches and the index stay,
+so what the agent committed is still in the history. First it records the
+present state the same way (`refs/stagent/restores/<session>/<restore>`),
+with the files it is about to write over even when they are ignored, and
+byte for byte those that git's line endings or filters would change; its
+answer's `restore` names it. The files it replaces are moved to
+`<git dir>/stagent/`, never written over; a file that changed meanwhile, or
+any error, ends it, and every step done is undone; if that fails too, the
+files stay there and the error names the directory (its `moved.txt` tells
+where each was). A daemon that is stopped ends it the same way. `restore` is 0 when
+nothing differed. A deleted file that is brought back has git's mode (its
+executable bit), not its other permission bits.
+
+Both answer `busy` while an agent works in that work tree, this
+session's or another's. A turn that starts while files are being put back
+ends the restore (`busy`, everything undone), and its hook waits for that.
+`not_found`: the state is not recorded (any more), or the work tree is gone.
+A session leaves the daemon's list 10 minutes after it ended, and then no
+app can take its restores back (`not_found`). The state stays until
+`retention.scrollback_days`, and the user can write its files over the
+present ones by hand: `git -C <worktree> restore
+--source=refs/stagent/restores/<session>/<restore> --worktree -- .`.
+Only the user restores: both are refused with `agent_refused` to a coding
+agent's process tree (ADR 0004).
 
 #### Tasks
 
@@ -4482,7 +4611,7 @@ the fragment likewise); a digest folding some schedule's notification
 links an empty `sc=` (the host's schedules). A limit window's
 notification (reason `usage_limit`, since 0.19.0, #1562) links
 `u=<harness>` instead of `s` (`sshtermx://open?h=…&u=claude`: the host's
-usage screen), a digest folding one an empty `u=`. A delegation request's
+usage screen), a digest folding one an empty `u=` (as does any at `notify.content` `minimal`). A delegation request's
 push (reason `delegation`, since 0.31.0) links `dl=<delegation id>`
 instead of `s`, one about suggestions (reason `suggestion`, since 0.38.0)
 `sg=1`.
@@ -4533,6 +4662,47 @@ A push of a `passthrough` session waits 15 s first. These 60 s, 10 min
 and 15 s are fixed. Presence and the foreground are checked when the push
 goes out (after the wait).
 
+**What a push carries** (`notify.content`, since 0.41.0, #2499). Pushes
+pass through ntfy, the webhook or the chat service without end-to-end
+encryption, so the daemon reduces them before they leave the host:
+
+| `content` | title | body |
+|---|---|---|
+| `minimal` | `SSH Term` | a fixed phrase in `notify.lang`: what kind of notification it is |
+| `project` | the host label, the harness and the project's folder (`開発機 · claude · api`) | a fixed phrase; no tool name, no question |
+| `full` (default) | the host label, then the task, agent and folder, or the nickname (often the first line of the first prompt); a schedule's name | the phrase, with the tool name of an approval, or the question the agent asked |
+
+- It holds for every channel, every reason and `notify.test`; a value the
+  daemon does not know (a hand-edited `config.json`) counts as `minimal`.
+  The `notification` event is never reduced: it reaches the app over SSH.
+- A title of `project` holds no name that may come from an instruction or
+  from a program: no nickname (given by the user or not: a restored
+  session's no longer tells), no task name or number, no schedule name (by
+  default its prompt's start), no name from the program's status. In a
+  worktree the folder is the source checkout's, as a worktree's own name
+  may be a delegation's title. A schedule is called by its agent and
+  folder, a command one by its folder. Limit windows, suggestions and
+  delegation requests keep their titles, made of phrases and service names.
+- In `project`, bodies stagent writes from its own phrases stay whole
+  (`Exited with code 2`, a schedule's result, `80% used · resets at
+  15:04`). In `minimal` they carry no value and no name (`Exited`, `A
+  schedule has news`, `A usage limit has news`).
+- A digest of `project` lists its notifications as reduced; one of
+  `minimal` has its count alone as its body (`2 approvals requested`).
+- The links stay, and with them `host_id` and the id of the session,
+  schedule and run or delegation request; so do `reason`, `level`,
+  `count` and `question` (a webhook's JSON, ntfy's tags and priority, the
+  emoji). In `minimal` a limit window's push drops `harness`, `window`
+  and `resets_at`, links an empty `u=`, and its sequence ID is a hash.
+- The reduced text is also what `state/chat-messages.json` keeps and the
+  resolved edit writes. When `content` is lowered, the messages kept
+  there lose their body at once, and their title becomes what the level
+  allows (`SSH Term` for `minimal`, and for a message an older stagent
+  sent): their resolved edit then carries no more than that. A
+  message already on the service otherwise stays as it was sent.
+- `config.get` shows the effective `content`; no `content` there means a
+  stagent before 0.41.0, which pushes everything whatever was set.
+
 A session settles what its notifications are about when its approval
 closes (answered anywhere, or the turn moved on), when it goes back to
 `working` — by a hook (a prompt was submitted, a question answered) for
@@ -4578,8 +4748,9 @@ took:
   (mode 0600): per message its sessions (a digest: those not settled
   yet), the Discord message id or the Telegram chat id and message id,
   the time it was sent, the SHA-256 of the `notify.chat.url` it went
-  through — never the URL or its token — and the title, body and link
-  the resolved edit writes again. The file is written when a message is
+  through — never the URL or its token — the `notify.content` it was sent
+  with (absent: `full`), and the title, body and link the resolved edit
+  writes again. The file is written when a message is
   sent and when one is let go. After a restart, a message of a session
   whose holder still answers is the session's again (resolved when it
   settles); any other is edited to resolved at once.
@@ -4693,8 +4864,9 @@ A message starts with the emoji of its `reason` (🔒 `needs_approval`, ⏳
 (`question`, since 0.20.0) —, ✅ `turn_complete`, ⚠️ abnormal / 🏁 normal
 `exited`, 🔔 `digest`; none for `terminal` and `test`), then the
 host-labelled title, then on the next line the body (the fixed phrase in
-`notify.lang`; for a question the question itself, see "Questions"; ntfy
-tags a question `question`):
+`notify.lang`; for a question the question itself, see "Questions"; less
+with a lower `notify.content`, see "What a push carries"; ntfy tags a
+question `question`):
 
 | service | request (JSON, `Content-Type: application/json`) | the message's ids |
 |---|---|---|
@@ -4750,7 +4922,7 @@ waiting_input|needs_approval|exited), state_source (program|hook|terminal|activi
 process), state_since?, title?, foreground?, foreground_cwd?, nickname?, nickname_auto?, muted?, groups?, conversation_id?, transcript_path?, last_message?,
 last_tool?, question?, children_working?, program?, cols, rows, started_at, last_activity_at, last_local_input_at?,
 last_input_at?, focused?, presence_file?, exit_code?, task_id?, schedule_id?,
-run_id?, relay?, limit_stop?, resume?, delegated_by?, ends_at?, ports?`.
+run_id?, relay?, limit_stop?, resume?, delegated_by?, ends_at?, ports?, permission?`.
 
 `last_tool` (since 0.32.0) is the newest tool call in the agent's
 transcript since its latest prompt, as one line: the tool and its summary
@@ -4787,6 +4959,12 @@ in the session's lookup and keeps the answer while the port stays there,
 so one that goes away and comes back (a restarted server) is checked
 again; one that served no page is checked again after 30 s (a server
 still starting).
+
+`permission` (since 0.41.0, #2500) is what the session's agent may do
+without asking the user, `SessionPermission`: `{scope?, source?, mode?,
+started_with?}` (see "What an agent may do without asking"). Every session
+of a harness has it, `{}` when nothing tells; a session without it runs no
+harness, or its daemon is older.
 
 `state_since` (unix ms, host clock, since 0.27.0) is when the session entered
 its `state`, for an app to show how long an agent has worked, waited for
@@ -5003,7 +5181,8 @@ started as another program (a kept shell): `harness` is that agent,
 | `approval_resolved` | `{request_id, by: "cancelled"}` |
 
 `Approval`: `request_id, session_id, harness, tool_name?, summary,
-created_at`. Only programs running in a stagent session raise approvals,
+created_at, facts?` (`facts` since 0.41.0: see "The facts of an approval").
+Only programs running in a stagent session raise approvals,
 from their PermissionRequest hook — except for a question tool's, which is
 a question, never an approval (see "Questions"); elsewhere (an IDE,
 `claude -p`, the SDK) the hook returns at once and nothing is registered
@@ -5243,7 +5422,7 @@ end of a relay (see "Relay"); `at` is when it was recorded (unix ms).
 token?}, webhook {enabled, url, headers?}, chat {enabled, url},
 debounce_ms, digest_window_ms, command_after_s,
 host_label, click_base, click_page, reasons {needs_approval, waiting_input,
-turn_complete, failed, exited, terminal, schedule, usage_limit, delegation}, lang, skip_when_claude_app_notifies},
+turn_complete, failed, exited, terminal, schedule, usage_limit, delegation}, lang, skip_when_claude_app_notifies, content},
 retention {events_days, events_max, scrollback_days,
 scrollback_total_mib, scrollback_session_mib}, idle_after_ms,
 disable_handoff, disable_shell_browser, repos? {<source checkout>: {worktree_include?[]}},
@@ -5290,12 +5469,16 @@ requests"; an older stagent ignores the key and pushes it); `exited` is `off`, `
 (default: abnormal exits only) or `all`. `notify.lang` is `en` (default),
 `ja`, `ko` or `zh`; the app sets it to its own language.
 `notify.skip_when_claude_app_notifies` defaults to false.
+`notify.content` (since 0.41.0) is `minimal`, `project` or `full`
+(default): how much of a notification a push carries (see "What a push
+carries"); an older stagent keeps the key without showing its default and
+pushes everything.
 `notify.command_after_s` (since 0.32.0; 0 or absent means 60, a negative
 value never) is how many seconds a shell command runs before its end
 notifies (see "Shell commands" under "Program status"); an older stagent
 ignores the key. `notify.chat` is
 the chat destination (see "Chat destinations"). Missing keys take their
-defaults; another `exited` or `lang`, or a chat `url` of no known format,
+defaults; another `exited`, `lang` or `content`, or a chat `url` of no known format,
 is `bad_request`.
 
 ## Program status
@@ -5955,10 +6138,48 @@ success (non-zero with `{"error": "..."}` on failure).
 | `stagent install --json` | `{ok, version, layout{root, bin, run_dir, data_dir, data_on_network_fs}, replaced_daemon?, changes[], notes[{code, text, args?}]}` — creates directories and the manifest and completes an update (below); idempotent |
 | `stagent doctor --json` | `DoctorReport` |
 | `stagent integrate --json --plan\|--apply [--harness claude,codex,omp,pi,copilot,qwen,opencode,grok,antigravity] [--shell-wrapper] [--service] [--linger] [--terminal] [--execution-policy] [--wsl-keep-running] [--statusline] [--remove claude,codex,omp,pi,copilot,qwen,opencode,grok,antigravity,shell-wrapper,service,linger,terminal,wsl-keep-running,statusline] [--decline claude-mcp,codex-mcp] [--undecline claude-mcp,codex-mcp]` | `{applied, result, login_shell, changes[{id, target, action (create\|modify\|delete\|skip), summary, diff, error?, error_code?, declined?}], notes[{code, text, args?}]}` |
-| `stagent uninstall --json --level stop\|unhook\|purge [--uploads] [--linger]` | `{level, steps[{action, target, ok, error?}], removed[], failed[{path, reason, sessions[]}], remaining[]}` |
+| `stagent uninstall --json --level stop\|unhook\|purge [--uploads] [--linger] [--unless-running]` | `{level, steps[{action, target, ok, error?}], removed[], failed[{path, reason, sessions[]}], remaining[{target, detail, kind?, command?}], running?[{id, harness?, cwd?, title?}]}` |
 | `stagent wsl-shutdown --json` | (WSL) runs `wsl.exe --shutdown`, which normally ends this command, see below |
 
 Levels are cumulative: `unhook` includes `stop`, `purge` includes `unhook`.
+What a purge leaves and takes is listed in
+`internal/install/testdata/leaving.json`, which a test checks against a real
+one: the harnesses' own conversations, repositories, worktrees and branches,
+and `~/.ssh-term/uploads` (without `--uploads`) stay.
+
+**What a purge takes out of repositories** (since 0.41.0). Before it deletes
+the sessions' `turns.json`, which name the repositories, `purge` deletes from
+each of them the refs of this installation's sessions
+(`refs/stagent/turns/<session>/`, `refs/stagent/restores/<session>/`) and,
+from the git directory of each work tree, `stagent/`. Other refs, the files
+and the index are not touched, and no `git gc` is run: the objects go with
+git's own garbage collection. What stays is in `remaining` with a `kind` and
+the `command` that deletes it (for a POSIX shell; PowerShell on Windows), and
+the rest of the purge goes on:
+
+| `kind` | `target` | |
+|---|---|---|
+| `repository_records` | the repository's git directory, or a work tree's `<git dir>/stagent` | could not be deleted (`detail`: not writable, locked, no git…) |
+| `repository_missing` | the repository's git directory | it is not there; if it was moved, `command` is to be run in it |
+| `moved_files` | `<git dir>/stagent/restore-…` | files a restore that was cut off, or could not be undone, had moved out of the work tree. They may be the only copies, so stagent never deletes them; `moved.txt` in it tells where each file of `moved/` was |
+
+**Uninstalling while sessions run.** On Linux and macOS no level ends a
+session. `stop` and `unhook` leave its holder's socket, so the next daemon
+lists it again. `purge` deletes the socket (and the binary, which the running
+processes keep): the agent runs on, but no app and no `stagent attach` can
+reach it, and `failed` is empty, since nothing failed to be deleted. On
+Windows the executables in use stay and `failed[].sessions` names the
+sessions; `unhook` and `purge` also end and delete the scheduled tasks, some
+of which hold sessions. With `--unless-running` (since 0.41.0, any level)
+stagent first asks the daemon and every holder: while a session runs it
+changes nothing, prints empty `steps`, `removed`, `failed` and `remaining`
+and names the sessions in `running` (`title`: the nickname, else the window
+title; a holder that does not say leaves only `id`). `running` is absent when
+it uninstalled. The apps' "Leave SSH Term" screens always pass it with
+`purge`: they end sessions only when the user says so, with `session.signal
+hangup`, and run it again. An older stagent answers `{"error": "flag provided
+but not defined: -unless-running"}` and changes nothing; the app then asks
+for the update.
 
 **Placing the binary.** The app puts the binary at `layout.bin`
 (`<home>/.ssh-term/agent/bin/stagent`, `stagent.exe` on Windows) before
@@ -6878,7 +7099,7 @@ gets the JSON as its last argument. Copilot CLI's hooks file
 `PermissionRequest` hook answers nothing and returns at once: Copilot CLI
 shows its menu only after the hook. The omp extension runs `stagent hook
 omp` with `{hook_event_name, session_id, transcript_path, cwd, message?,
-tool_name?, tool_input?}` on stdin, and Pi's extension (`$PI_CODING_AGENT_DIR` or `~/.pi/agent`,
+tool_name?, tool_input?, permission_mode?}` on stdin, and Pi's extension (`$PI_CODING_AGENT_DIR` or `~/.pi/agent`,
 `extensions/ssh-term-stagent.ts`) runs `stagent hook pi` with the same and
 `argv` (Pi's arguments, `process.argv` after the script), both using
 Claude's event names (`SessionStart`, `UserPromptSubmit`, `Stop`,
@@ -6894,7 +7115,9 @@ json`); Pi's also when its arguments hold `-p` /
 reports a UI in rpc mode, and in a pi that Pi's bash tool started
 (`PI_SESSION_ID` set, which Pi gives only to those commands; such a pi
 has no terminal and is one of the former anyway), so a nested agent is
-not counted twice. A hook never fails the harness: when the daemon is
+not counted twice. Neither waits for the hooks it runs, but for that of
+`UserPromptSubmit`: until it ended, or for 10 s (since 0.41.0, see
+"Timeline"). A hook never fails the harness: when the daemon is
 unreachable it exits 0 without output (Antigravity CLI's prints its
 answer, as always; see below).
 A hook run with `CLAUDE_CODE_BRIDGE_SESSION_ID` set (claude connected to
@@ -6951,10 +7174,11 @@ there and reloads them, in running servers too, when one comes or goes, so
 no restart is needed and no setting of the user's, `opencode.json`, is
 touched). `stagent integrate --apply --remove opencode` deletes the file.
 OpenCode 1 plugins have another form; OpenCode 1 is not integrated. The
-plugin reads OpenCode's event stream (it hooks into none of OpenCode's
-hooks, which OpenCode waits on) and runs `stagent hook opencode <event>`
-for each event below, one after the other in the order of the events, never
-waited on by OpenCode, with Claude Code's payload (`hook_event_name`,
+plugin reads OpenCode's event stream and runs `stagent hook opencode <event>`
+for each event below, one after the other in the order of the events, not
+waited on by OpenCode — but that a tool runs only after the `UserPromptSubmit`
+of the latest prompt ended, or 10 s (the plugin's `execute.before` hook, since
+0.41.0; see "Timeline") —, with Claude Code's payload (`hook_event_name`,
 `session_id`, `cwd`, …) plus `exec_path`, the OpenCode binary:
 
 | OpenCode event | hook |
@@ -7125,6 +7349,114 @@ Claude Code's `SubagentStop` and Codex's `SubagentStart` and
 ending its turns early until `stagent integrate --apply` runs again and
 the agent restarts (`doctor` reports such a harness `outdated`). Outside
 stagent sessions nothing is held back.
+
+### The facts of an approval
+
+(since 0.41.0, #2501) `Approval.facts` tells what the tool call an approval
+is about runs or changes, and where, in the same form for every harness, for
+an app to show beside the options it reads off the agent's screen. They
+come from the tool call in the harness's hook (`tool_name`, `tool_input`)
+and from the host; the agent's words about the call (its `description`, the
+reason it gives) are not in them. A member that could not be told is
+omitted, and an app says so; no `facts` at all is an older daemon.
+
+| member | what |
+|---|---|
+| `cwd` | the directory the call runs in |
+| `branch` | the branch checked out there |
+| `no_branch` | why there is none: `detached`, or `no_git` (`cwd` is in no git checkout) |
+| `command` | the command line, as it is: line breaks, control and bidirectional characters and all. An app makes those visible |
+| `command_cut` | how many bytes at the end of `command` were left out (it holds 16 KiB) |
+| `files` | the files the call changes, `[{path, real?}]`, at most 50: `path` absolute, as the call names it; `real` where that leads past symlinks, when that is elsewhere |
+| `files_cut` | how many more there are |
+| `outside` | whether one of the files is outside `cwd`, past symlinks. Omitted when that cannot be told: a dangling link, a directory that may not be read, and always for a command |
+
+A call that neither runs a command nor changes files (an MCP tool, a plan,
+a fetch) has `cwd` and the branch only, and so has one whose input Grok
+Build cut (`toolInputTruncated`).
+
+**They may hold secrets.** The daemon gives them to connected clients only:
+in `approvals.list`, in `watch`'s `approvals[]` and in the live
+`approval_requested` event. The event log (`missed[]`, `state/events.log`)
+keeps that event without `facts`, and no push or log line has them.
+
+**Which approval is on the screen.** claude shows the prompts of parallel
+calls one after the other, and the next one's hook comes before or after
+the switch, so neither the order of `approvals[]` nor a prompt watch tells
+which approval the options on the screen answer (ADR 0002). The app that
+sends the keys does, on the screen it reads right before: the facts belong
+to the options only when the whole dialog is on the screen and what it asks
+about — the command line, all of it, or the file — is that of one pending
+approval of the session (blanks, wrapping and box characters aside). When
+none is, when two with different facts are, or when the harness shortened
+it on the screen, the app shows the facts as not known; and it sends
+nothing when the approval it showed is no longer the one it finds. What
+changed on the host since is caught there: the answer names its menu
+(`session.input`'s `menu`, see "Session").
+
+What each harness gives (its hook's `tool_input` keys), and where its dialog
+shows it:
+
+| Harness | command | files | on the screen |
+|---|---|---|---|
+| Claude Code | `command` | `file_path`, `notebook_path` | between the dashed rules; the rows under the title. Its plan, MCP and fetch dialogs are not told apart |
+| Codex | `command` | the headers of the patch in `command` | from `$ ` to the options. Its patch dialog is not told apart |
+| Copilot CLI | `command` of the `PermissionRequest` before the `permission_prompt` | `path` | the inner box; its first row |
+| Qwen Code | `command` | `file_path` | the paragraph above the question; `WriteFile Writing to …` |
+| OpenCode | `command` | `path` | from `$ ` to the options; `→ Edit …` |
+| Grok Build | `command` of the `PreToolUse` before the `permission_prompt` | `file_path` | the `│` and `┆` rows; `Allow Edit to …?` |
+| Antigravity CLI | `CommandLine` of the `PreToolUse` before the menu | `Path`, `TargetFile`, … | under `Requesting permission for:`; the row under the title |
+| omp, Pi | — (no approvals) | — | — |
+
+### What an agent may do without asking
+
+(since 0.41.0, #2500) `Session.permission` tells how far the session's
+agent goes on its own, for an app to mark one that asks nothing.
+Nothing in stagent changes it.
+
+- `scope`: `read` (reads; asks before the rest), `write` (also edits files
+  in its directory), `all` (anything). Rules of the user's that allow or
+  deny single tools, and the few calls a harness asks about in every mode,
+  are not told. **Omitted: stagent cannot tell.** An app says so, and
+  never takes it for `read` or for safe.
+- `source`: what told it. `argv` — the command line the agent was started
+  with, read by stagent from the session's command or from the process its
+  hooks come from; a mode switched to after the start is not seen.
+  `hook` — `permission_mode` of its latest hook that had one.
+  `transcript` — the latest `turn_context` of a Codex conversation.
+  `harness` — the harness has no permission system. Omitted: nothing told.
+- `mode`: what `scope` was read from, in the harness's words
+  (`--dangerously-skip-permissions`, `--permission-mode plan`,
+  `bypassPermissions`, `sandbox_mode=workspace-write
+  approval_policy=never`). With `source` but no `scope` it is a mode whose
+  scope cannot be told (`auto`: a model decides). Plain text.
+- `started_with`: the flag that started the agent with `all`, when what it
+  reported since is less.
+
+What the agent reports counts over how it was started, as it follows the
+switches in the terminal. It is the harness's word, not a fact stagent
+checked: any command the agent runs can send a hook too (hooks are served
+to agents' process trees, ADR 0004), or write the conversation's file, and
+its ancestry does not tell it from the harness's own. An app words `hook`
+and `transcript` as reported. The harness's next hook puts a false one
+right. Hooks of a subagent (`agent_id`) and of an agent the session's agent
+runs in its shell are not about the session's agent and change nothing. A
+new agent process in a kept shell starts anew.
+
+| Harness | command line | reported |
+|---|---|---|
+| Claude Code | `--dangerously-skip-permissions`, `--permission-mode` | `permission_mode`: `default`, `dontAsk` → `read`; `acceptEdits` → `write`; `bypassPermissions` → `all`; `auto` not told; `plan` → `all` once `bypassPermissions` was on or is on offer (its plan mode then runs commands without asking), else not told. `SessionStart` and `Notification` have none |
+| Codex | `--dangerously-bypass-approvals-and-sandbox` / `--yolo`, `--sandbox` / `-s`, `--full-auto`; not told with `--approve-for-me`, unless it runs without a sandbox | the rollout's `turn_context`: `sandbox_policy` `read-only` → `read`, `workspace-write` → `write`, `danger-full-access` → `all`; `read` with `approval_policy` `untrusted`; not told when a model answers its requests (`approvals_reviewer`). Its hooks' `permission_mode` is `bypassPermissions` for `approval_policy` `never` in any sandbox and is not read |
+| omp | `--approval-mode`, `--yolo`, `--auto-approve` | stagent's extension sends `ctx.getApprovalMode()`, settings included, as `permission_mode` (none from an omp without it, or before `stagent integrate --apply` ran again): `always-ask`, `always-ask-cached` → `read`; `write`; `yolo` → `all`. omp's default is `yolo`, so no flag is not `read` |
+| Pi | always `all` (`source` `harness`), not told when started with fewer tools (`--tools`, `--no-tools`, …) | — |
+| Copilot CLI | `--allow-all` / `--yolo`, `--allow-all-tools` | — |
+| Qwen Code | `--yolo` / `-y`, `--approval-mode` | `permission_mode`: `default`, `plan` → `read`; `auto_edit` → `write`; `yolo` → `all`; `auto` not told |
+| OpenCode | `--auto` | — |
+| Grok Build | `--always-approve` / `--yolo`, `--permission-mode` | `permission_mode`: `default`, `plan` → `read`; `bypassPermissions` → `all`; `auto` not told |
+| Antigravity CLI | `--dangerously-skip-permissions` (its settings can be stronger than `--mode`, so that tells nothing) | — |
+
+A delegation's parent is judged apart from this, by its flags alone and as
+`read` without one (see "Delegation requests").
 
 ### Questions
 

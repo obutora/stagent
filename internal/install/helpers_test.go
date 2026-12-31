@@ -111,6 +111,7 @@ func newTestEnv(t *testing.T, goos string) *testEnv {
 			}
 			return &fakeDaemon{}
 		},
+		holders: func() []wire.Session { return nil },
 		lookPath: func(name string) (string, error) {
 			if p, ok := te.bins[name]; ok {
 				return p, nil

@@ -242,16 +242,18 @@ const (
 // hookPayload is the union of the fields stagent reads from hook payloads
 // of every harness.
 type hookPayload struct {
-	HookEventName        string          `json:"hook_event_name"`
-	SessionID            string          `json:"session_id"`
-	TranscriptPath       string          `json:"transcript_path"`
-	Cwd                  string          `json:"cwd"`
-	Prompt               string          `json:"prompt"`
-	Message              string          `json:"message"`
-	NotificationType     string          `json:"notification_type"`
-	ToolName             string          `json:"tool_name"`
-	ToolInput            json.RawMessage `json:"tool_input"`
-	LastAssistantMessage string          `json:"last_assistant_message"`
+	HookEventName    string          `json:"hook_event_name"`
+	SessionID        string          `json:"session_id"`
+	TranscriptPath   string          `json:"transcript_path"`
+	Cwd              string          `json:"cwd"`
+	Prompt           string          `json:"prompt"`
+	Message          string          `json:"message"`
+	NotificationType string          `json:"notification_type"`
+	ToolName         string          `json:"tool_name"`
+	ToolInput        json.RawMessage `json:"tool_input"`
+	// ToolInputTruncated: Grok Build cut ToolInput.
+	ToolInputTruncated   bool   `json:"toolInputTruncated"`
+	LastAssistantMessage string `json:"last_assistant_message"`
 	// Error: Claude Code's StopFailure, the kind of API error that ended
 	// the turn ("rate_limit"). TerminationReason: Antigravity CLI's Stop,
 	// how the turn ended ("ERROR", "USER_CANCELED").
@@ -262,6 +264,10 @@ type hookPayload struct {
 	// (Claude Code).
 	AgentID         string           `json:"agent_id"`
 	BackgroundTasks []backgroundTask `json:"background_tasks"`
+	// PermissionMode is the mode the agent runs in, by the harness's name
+	// for it (daemonHarness.modes), and Argv Pi's arguments.
+	PermissionMode string   `json:"permission_mode"`
+	Argv           []string `json:"argv"`
 
 	// Codex notify program (agent-turn-complete).
 	Type                     string `json:"type"`

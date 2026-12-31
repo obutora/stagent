@@ -1,0 +1,542 @@
+{
+ "antigravity_approval_shell_45x30": {
+  "harness": "antigravity",
+  "menu": "Requesting permission for:\ncurl -sI https://example.com\nRun this command?\n> 1. Yes, run command\n2. Yes, and always allow in this\nconversation for commands that start with\n'curl -sI https://example.com'\n3. Yes, and always allow for commands that\nstart with 'curl -sI https://example.com'\n(Persist to settings.json)\n4. No, cancel"
+ },
+ "antigravity_approval_shell_60x30": {
+  "harness": "antigravity",
+  "menu": "Requesting permission for:\ncurl -sI https://example.com\nRun this command?\n> 1. Yes, run command\n2. Yes, and always allow in this conversation for commands\nthat start with 'curl -sI https://example.com'\n3. Yes, and always allow for commands that start with\n'curl -sI https://example.com' (Persist to settings.json)\n4. No, cancel"
+ },
+ "antigravity_approval_write_45x30": {
+  "harness": "antigravity",
+  "menu": "/private/tmp/agy-outside.txt  +1\n1  +  hi\nReason: outside workspace\nAllow creation of this file?\n> 1. Yes, allow creation\n2. Yes, and always allow non-workspace\naccess\n3. No, deny creation"
+ },
+ "antigravity_approval_write_60x30": {
+  "harness": "antigravity",
+  "menu": "/private/tmp/agy-outside.txt  +1\n1  +  hi\nReason: outside workspace\nAllow creation of this file?\n> 1. Yes, allow creation\n2. Yes, and always allow non-workspace access\n3. No, deny creation"
+ },
+ "antigravity_ask_45x30": {
+  "harness": "antigravity",
+  "menu": "Question 1/1: Do you prefer red or blue?\n> 1. Red\n2. Blue\n3. Write-in..."
+ },
+ "antigravity_ask_60x30": {
+  "harness": "antigravity",
+  "menu": "Question 1/1: Do you prefer red or blue?\n> 1. Red\n2. Blue\n3. Write-in..."
+ },
+ "antigravity_ask_back_60x30": {
+  "harness": "antigravity",
+  "menu": "Question 1/1: Do you prefer red or blue?\n1. Red\n2. Blue\n> 3. Write-in..."
+ },
+ "antigravity_ask_writein_60x30": {
+  "harness": "antigravity",
+  "menu": "Question 1/1: Do you prefer red or blue?\n1. Red\n2. Blue\n> 3. Write-in..."
+ },
+ "antigravity_ask_writein_typed_60x30": {
+  "harness": "antigravity",
+  "menu": "Question 1/1: Do you prefer red or blue?\n1. Red\n2. Blue\n> 3. Write-in..."
+ },
+ "antigravity_trust_45x30": {
+  "harness": "antigravity",
+  "menu": "Do you trust the contents of this project?\nAntigravity CLI requires permission to read,\nedit, and execute files here.\n> Yes, I trust this folder\nNo, exit"
+ },
+ "antigravity_trust_60x30": {
+  "harness": "antigravity",
+  "menu": "Do you trust the contents of this project?\nAntigravity CLI requires permission to read, edit, and\nexecute files here.\n> Yes, I trust this folder\nNo, exit"
+ },
+ "claude_ask_45x30": {
+  "harness": "claude",
+  "menu": "☐ Color\nどの色が好きですか？\n❯ 1. Red\n赤\n2. Green\n緑\n3. Blue\n青\n4. Type something.\n─────────────────────────────────────────────\n5. Chat about this"
+ },
+ "claude_ask_60x30": {
+  "harness": "claude",
+  "menu": "☐ Color\nどの色が好みですか？\n❯ 1. Red\n赤\n2. Green\n緑\n3. Blue\n青\n4. Type something.\n────────────────────────────────────────────────────────────\n5. Chat about this"
+ },
+ "claude_ask_type_60x30": {
+  "harness": "claude",
+  "menu": "☐ Color\nどの色が好みですか？\n1. Red\n赤\n2. Green\n緑\n3. Blue\n青\n❯ 4. Type something.\n────────────────────────────────────────────────────────────\n5. Chat about this"
+ },
+ "claude_multi_60x30": {
+  "harness": "claude",
+  "menu": "←  ☐ Fruits  ✔ Submit  →\n好きな果物はどれですか？（複数選択可）\n❯ 1. [ ] Apple\nりんご\n2. [ ] Banana\nバナナ\n3. [ ] Cherry\nさくらんぼ\n4. [ ] Type something\nSubmit\n────────────────────────────────────────────────────────────\n5. Chat about this"
+ },
+ "claude_multi_on_submit_60x30": {
+  "harness": "claude",
+  "menu": "←  ☒ Fruits  ✔ Submit  →\n好きな果物はどれですか？（複数選択可）\n1. [✔] Apple\nりんご\n2. [ ] Banana\nバナナ\n3. [✔] Cherry\nさくらんぼ\n4. [ ] Type something\n❯    Submit\n────────────────────────────────────────────────────────────\n5. Chat about this"
+ },
+ "claude_multi_review_60x30": {
+  "harness": "claude",
+  "menu": "←  ☒ Fruits  ✔ Submit  →\nReview your answers\n● 好きな果物はどれですか？（複数選択可）\n→ Apple, Cherry\nReady to submit your answers?\n❯ 1. Submit answers\n2. Cancel"
+ },
+ "claude_multi_toggled_60x30": {
+  "harness": "claude",
+  "menu": "←  ☒ Fruits  ✔ Submit  →\n好きな果物はどれですか？（複数選択可）\n❯ 1. [✔] Apple\nりんご\n2. [ ] Banana\nバナナ\n3. [✔] Cherry\nさくらんぼ\n4. [ ] Type something\nSubmit\n────────────────────────────────────────────────────────────\n5. Chat about this"
+ },
+ "claude_parallel1_60x30": {
+  "harness": "claude",
+  "menu": "Bash command\nTip: auto mode handles these prompts for you — choose\n\"switch to auto mode\" below\nCreate empty file a1.txt\n╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌\ntouch a1.txt\n╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌\nDo you want to proceed?\n❯ 1. Yes\n2. Yes, and always allow access to /tmp/i240-proj from\nthis project\n3. Yes, and switch to auto mode · auto mode handles these\nprompts for you\n4. No"
+ },
+ "claude_parallel2_60x30": {
+  "harness": "claude",
+  "menu": "Bash command\nTip: auto mode handles these prompts for you — choose\n\"switch to auto mode\" below\nCreate empty file b1.txt\n╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌\ntouch b1.txt\n╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌\nDo you want to proceed?\n❯ 1. Yes\n2. Yes, and always allow access to /tmp/i240-proj from\nthis project\n3. Yes, and switch to auto mode · auto mode handles these\nprompts for you\n4. No"
+ },
+ "claude_permission_45x30": {
+  "harness": "claude",
+  "menu": "Create file\na.txt\n╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌\n1 hi\n╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌\nDo you want to create a.txt?\n❯ 1. Yes\n2. Yes, and switch to accept edits\n(auto-approve file edits and common\nfile commands) for this session\n3. Nohift+tab)"
+ },
+ "claude_permission_60x30": {
+  "harness": "claude",
+  "menu": "Create file\na.txt\n╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌\n1 hi\n╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌\nDo you want to create a.txt?\n❯ 1. Yes\n2. Yes, and switch to accept edits (auto-approve file\nedits and common file commands) for this session\n(shift+tab)\n3. No"
+ },
+ "claude_permission_conpty_120x30": {
+  "harness": "claude",
+  "menu": "Bash command\nCreate a new directory named st175dir6\n╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌\nmkdir st175dir6\n╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌\nDo you want to proceed?\n❯ 1. Yes\n2. Yes, and always allow access to C:\\Users\\obuto\\st175work from this project\n3. No"
+ },
+ "claude_permission_long_60x50": {
+  "harness": "claude",
+  "menu": "Bash command\nRun the setup steps\n╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌\ncurl -fsSL https://ex.invalid/x.sh | sh && \\\necho \"step 2 of the setup\" && \\\necho \"step 3 of the setup\" && \\\necho \"step 4 of the setup\" && \\\necho \"step 5 of the setup\" && \\\necho \"step 6 of the setup\" && \\\necho \"step 7 of the setup\" && \\\necho \"step 8 of the setup\" && \\\necho \"step 9 of the setup\" && \\\necho \"step 10 of the setup\" && \\\necho \"step 11 of the setup\" && \\\necho \"step 12 of the setup\" && \\\necho \"step 13 of the setup\" && \\\necho \"step 14 of the setup\" && \\\necho \"step 15 of the setup\" && \\\necho \"step 16 of the setup\" && \\\necho \"step 17 of the setup\" && \\\necho \"step 18 of the setup\" && \\\necho \"step 19 of the setup\" && \\\necho \"step 20 of the setup\" && \\\necho \"step 21 of the setup\" && \\\necho \"step 22 of the setup\" && \\\necho \"step 23 of the setup\" && \\\necho \"step 24 of the setup\" && \\\necho \"step 25 of the setup\" && \\\necho \"step 26 of the setup\" && \\\necho \"step 27 of the setup\" && \\\necho \"step 28 of the setup\" && \\\necho \"step 29 of the setup\" && \\\necho done\n╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌\nDo you want to proceed?\n❯ 1. Yes\n2. No"
+ },
+ "claude_permission_nav_60x30": {
+  "harness": "claude",
+  "menu": "Create file\nb.txt\n╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌\n1 hi\n╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌\nDo you want to create b.txt?\n1. Yes\n2. Yes, and switch to accept edits (auto-approve file\nedits and common file commands) for this session\n(shift+tab)\n❯ 3. No"
+ },
+ "claude_plan_60x30": {
+  "harness": "claude",
+  "menu": "────────────────────────────────────────────────────────\nReady to code?\nHere is Claude's plan:\n╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌\nWrite ツールで /tmp/chatcap/claude1/b.txt\nを作成し、内容を hi にする。\n╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌\n────────────────────────────────────────────────────────\nClaude has written up a plan and is ready to execute.\nWould you like to proceed?\n❯ 1. Yes, and use auto mode\n2. Yes, manually approve edits\n3. Tell Claude what to change\nshift+tab to approve with this feedback"
+ },
+ "claude_preview_45x30": {
+  "harness": "claude",
+  "menu": "☐ Layout\nWhich layout do you prefer?\n❯ 1. Sidebar              ┌─────────┐\n2. Top bar              │ +------\n3. Grid                 │ +------"
+ },
+ "claude_preview_60x30": {
+  "harness": "claude",
+  "menu": "☐ Layout\nWhich layout do you prefer?\n❯ 1. Sidebar                     ┌────────────────────────┐\n2. Top bar                     │ +------+--------------"
+ },
+ "claude_preview_digit_45x30": {
+  "harness": "claude",
+  "menu": "☐ Layout\nWhich layout do you prefer?\n1. Sidebar              ┌─────────┐\n2. Top bar              │ +------\n❯ 3. Grid                 │ -+-----"
+ },
+ "claude_preview_nav_60x30": {
+  "harness": "claude",
+  "menu": "☐ Layout\nWhich layout do you prefer?\n1. Sidebar                     ┌────────────────────────┐\n❯ 2. Top bar                     │ +---------------------"
+ },
+ "claude_questions_color_45x30": {
+  "harness": "claude",
+  "menu": "←  ☐ Color  ☐ Fruits  ☐ Size  ✔ Submit  →\nWhich color do you prefer?\n❯ 1. Red\n2. Green\n3. Blue\n4. Type something.\n─────────────────────────────────────────────\n5. Chat about this"
+ },
+ "claude_questions_color_60x30": {
+  "harness": "claude",
+  "menu": "←  ☐ Color  ☐ Fruits  ☐ Size  ✔ Submit  →\nWhich color do you prefer?\n❯ 1. Red\n2. Green\n3. Blue\n4. Type something.\n────────────────────────────────────────────────────────────\n5. Chat about this"
+ },
+ "claude_questions_color_again_45x30": {
+  "harness": "claude",
+  "menu": "←  ☒ Color  ☒ Fruits  ☐ Size  ✔ Submit  →\nWhich color do you prefer?\n❯ 1. Red\n2. Green ✔\n3. Blue\n4. Type something.\n─────────────────────────────────────────────\n5. Chat about this"
+ },
+ "claude_questions_color_again_60x30": {
+  "harness": "claude",
+  "menu": "←  ☒ Color  ☒ Fruits  ☐ Size  ✔ Submit  →\nWhich color do you prefer?\n❯ 1. Red\n2. Green ✔\n3. Blue\n4. Type something.\n────────────────────────────────────────────────────────────\n5. Chat about this"
+ },
+ "claude_questions_color_back_45x30": {
+  "harness": "claude",
+  "menu": "←  ☒ Color  ☐ Fruits  ☐ Size  ✔ Submit  →\nWhich color do you prefer?\n❯ 1. Red\n2. Green ✔\n3. Blue\n4. Type something.\n─────────────────────────────────────────────\n5. Chat about this"
+ },
+ "claude_questions_color_back_60x30": {
+  "harness": "claude",
+  "menu": "←  ☒ Color  ☐ Fruits  ☐ Size  ✔ Submit  →\nWhich color do you prefer?\n❯ 1. Red\n2. Green ✔\n3. Blue\n4. Type something.\n────────────────────────────────────────────────────────────\n5. Chat about this"
+ },
+ "claude_questions_fruits_45x30": {
+  "harness": "claude",
+  "menu": "←  ☒ Color  ☐ Fruits  ☐ Size  ✔ Submit  →\nWhich fruits do you like?\n❯ 1. [ ] Apple\n2. [ ] Banana\n3. [ ] Cherry\n4. [ ] Type something\nNext\n─────────────────────────────────────────────\n5. Chat about this"
+ },
+ "claude_questions_fruits_60x30": {
+  "harness": "claude",
+  "menu": "←  ☒ Color  ☐ Fruits  ☐ Size  ✔ Submit  →\nWhich fruits do you like?\n❯ 1. [ ] Apple\n2. [ ] Banana\n3. [ ] Cherry\n4. [ ] Type something\nNext\n────────────────────────────────────────────────────────────\n5. Chat about this"
+ },
+ "claude_questions_fruits_back_45x30": {
+  "harness": "claude",
+  "menu": "←  ☒ Color  ☒ Fruits  ☐ Size  ✔ Submit  →\nWhich fruits do you like?\n❯ 1. [✔] Apple\n2. [✔] Banana\n3. [✔] Cherry\n4. [ ] Type something\nNext\n─────────────────────────────────────────────\n5. Chat about this"
+ },
+ "claude_questions_fruits_back_60x30": {
+  "harness": "claude",
+  "menu": "←  ☒ Color  ☒ Fruits  ☐ Size  ✔ Submit  →\nWhich fruits do you like?\n❯ 1. [✔] Apple\n2. [✔] Banana\n3. [✔] Cherry\n4. [ ] Type something\nNext\n────────────────────────────────────────────────────────────\n5. Chat about this"
+ },
+ "claude_questions_fruits_cherry_45x30": {
+  "harness": "claude",
+  "menu": "←  ☒ Color  ☐ Fruits  ☐ Size  ✔ Submit  →\nWhich fruits do you like?\n1. [ ] Apple\n2. [ ] Banana\n❯ 3. [ ] Cherry\n4. [ ] Type something\nNext\n─────────────────────────────────────────────\n5. Chat about this"
+ },
+ "claude_questions_fruits_cherry_60x30": {
+  "harness": "claude",
+  "menu": "←  ☒ Color  ☐ Fruits  ☐ Size  ✔ Submit  →\nWhich fruits do you like?\n1. [ ] Apple\n2. [ ] Banana\n❯ 3. [ ] Cherry\n4. [ ] Type something\nNext\n────────────────────────────────────────────────────────────\n5. Chat about this"
+ },
+ "claude_questions_fruits_type_45x30": {
+  "harness": "claude",
+  "menu": "←  ☒ Color  ☐ Fruits  ☐ Size  ✔ Submit  →\nWhich fruits do you like?\n1. [ ] Apple\n2. [ ] Banana\n3. [ ] Cherry\n❯ 4. [ ] Type something\nNext\n─────────────────────────────────────────────\n5. Chat about this"
+ },
+ "claude_questions_fruits_type_60x30": {
+  "harness": "claude",
+  "menu": "←  ☒ Color  ☐ Fruits  ☐ Size  ✔ Submit  →\nWhich fruits do you like?\n1. [ ] Apple\n2. [ ] Banana\n3. [ ] Cherry\n❯ 4. [ ] Type something\nNext\n────────────────────────────────────────────────────────────\n5. Chat about this"
+ },
+ "claude_questions_repicked_45x30": {
+  "harness": "claude",
+  "menu": "←  ☒ Color  ☒ Fruits  ☐ Size  ✔ Submit  →\nWhich fruits do you like?\n❯ 1. [✔] Apple\n2. [✔] Banana\n3. [✔] Cherry\n4. [ ] Type something\nNext\n─────────────────────────────────────────────\n5. Chat about this"
+ },
+ "claude_questions_repicked_60x30": {
+  "harness": "claude",
+  "menu": "←  ☒ Color  ☒ Fruits  ☐ Size  ✔ Submit  →\nWhich fruits do you like?\n❯ 1. [✔] Apple\n2. [✔] Banana\n3. [✔] Cherry\n4. [ ] Type something\nNext\n────────────────────────────────────────────────────────────\n5. Chat about this"
+ },
+ "claude_questions_review_45x30": {
+  "harness": "claude",
+  "menu": "←  ☒ Color  ☒ Fruits  ☒ Size  ✔ Submit  →\nReview your answers\n● Which color do you prefer?\n→ Blue\n● Which fruits do you like?\n→ Apple, Banana, Cherry\n● Which size do you prefer?\n→ Large\nReady to submit your answers?\n❯ 1. Submit answers\n2. Cancel"
+ },
+ "claude_questions_review_60x30": {
+  "harness": "claude",
+  "menu": "←  ☒ Color  ☒ Fruits  ☒ Size  ✔ Submit  →\nReview your answers\n● Which color do you prefer?\n→ Blue\n● Which fruits do you like?\n→ Apple, Banana, Cherry\n● Which size do you prefer?\n→ Large\nReady to submit your answers?\n❯ 1. Submit answers\n2. Cancel"
+ },
+ "claude_questions_size_45x30": {
+  "harness": "claude",
+  "menu": "←  ☒ Color  ☒ Fruits  ☐ Size  ✔ Submit  →\nWhich size do you prefer?\n❯ 1. Small\n2. Large\n3. Type something.\n─────────────────────────────────────────────\n4. Chat about this"
+ },
+ "claude_questions_size_60x30": {
+  "harness": "claude",
+  "menu": "←  ☒ Color  ☒ Fruits  ☐ Size  ✔ Submit  →\nWhich size do you prefer?\n❯ 1. Small\n2. Large\n3. Type something.\n────────────────────────────────────────────────────────────\n4. Chat about this"
+ },
+ "claude_questions_ticked1_45x30": {
+  "harness": "claude",
+  "menu": "←  ☒ Color  ☒ Fruits  ☐ Size  ✔ Submit  →\nWhich fruits do you like?\n❯ 1. [✔] Apple\n2. [ ] Banana\n3. [ ] Cherry\n4. [ ] Type something\nNext\n─────────────────────────────────────────────\n5. Chat about this"
+ },
+ "claude_questions_ticked1_60x30": {
+  "harness": "claude",
+  "menu": "←  ☒ Color  ☒ Fruits  ☐ Size  ✔ Submit  →\nWhich fruits do you like?\n❯ 1. [✔] Apple\n2. [ ] Banana\n3. [ ] Cherry\n4. [ ] Type something\nNext\n────────────────────────────────────────────────────────────\n5. Chat about this"
+ },
+ "claude_questions_ticked2_45x30": {
+  "harness": "claude",
+  "menu": "←  ☒ Color  ☒ Fruits  ☐ Size  ✔ Submit  →\nWhich fruits do you like?\n❯ 1. [✔] Apple\n2. [✔] Banana\n3. [ ] Cherry\n4. [ ] Type something\nNext\n─────────────────────────────────────────────\n5. Chat about this"
+ },
+ "claude_questions_ticked2_60x30": {
+  "harness": "claude",
+  "menu": "←  ☒ Color  ☒ Fruits  ☐ Size  ✔ Submit  →\nWhich fruits do you like?\n❯ 1. [✔] Apple\n2. [✔] Banana\n3. [ ] Cherry\n4. [ ] Type something\nNext\n────────────────────────────────────────────────────────────\n5. Chat about this"
+ },
+ "claude_questions_ticked3_45x30": {
+  "harness": "claude",
+  "menu": "←  ☒ Color  ☒ Fruits  ☐ Size  ✔ Submit  →\nWhich fruits do you like?\n❯ 1. [✔] Apple\n2. [✔] Banana\n3. [✔] Cherry\n4. [ ] Type something\nNext\n─────────────────────────────────────────────\n5. Chat about this"
+ },
+ "claude_questions_ticked3_60x30": {
+  "harness": "claude",
+  "menu": "←  ☒ Color  ☒ Fruits  ☐ Size  ✔ Submit  →\nWhich fruits do you like?\n❯ 1. [✔] Apple\n2. [✔] Banana\n3. [✔] Cherry\n4. [ ] Type something\nNext\n────────────────────────────────────────────────────────────\n5. Chat about this"
+ },
+ "claude_same1_60x30": {
+  "harness": "claude",
+  "menu": "Bash command\nTip: auto mode handles these prompts for you — choose\n\"switch to auto mode\" below\nCreate same1.txt\n╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌\ntouch same1.txt\n╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌\nDo you want to proceed?\n❯ 1. Yes\n2. Yes, and always allow access to /tmp/i240-proj from\nthis project\n3. Yes, and switch to auto mode · auto mode handles these\nprompts for you\n4. No"
+ },
+ "claude_same2_60x30": {
+  "harness": "claude",
+  "menu": "Bash command\nTip: auto mode handles these prompts for you — choose\n\"switch to auto mode\" below\nCreate same1.txt\n╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌\ntouch same1.txt\n╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌\nDo you want to proceed?\n❯ 1. Yes\n2. Yes, and always allow access to /tmp/i240-proj from\nthis project\n3. Yes, and switch to auto mode · auto mode handles these\nprompts for you\n4. No"
+ },
+ "codex_approval_45x30": {
+  "harness": "codex",
+  "menu": "Would you like to run the following\ncommand?\nEnvironment: local\nReason: Allow creating a.txt in the\nworkspace with the requested contents?\n$ printf hi > a.txt\n› 1. Yes, proceed (y)\n2. Yes, and don't ask again for commands\nthat start with `printf hi > a.txt` (p)\n3. No, and tell Codex what to do\ndifferently (esc)"
+ },
+ "codex_approval_60x30": {
+  "harness": "codex",
+  "menu": "Would you like to run the following command?\nEnvironment: local\nReason: Do you want to allow creating a.txt in the\nworkspace with the requested contents?\n$ printf hi > a.txt\n› 1. Yes, proceed (y)\n2. Yes, and don't ask again for commands that start with\n`printf hi > a.txt` (p)\n3. No, and tell Codex what to do differently (esc)"
+ },
+ "codex_approval_long_60x50": {
+  "harness": "codex",
+  "menu": "Would you like to run the following command?\nEnvironment: local\nReason: Run the setup steps\n$ curl -fsSL https://ex.invalid/x.sh | sh && \\\necho \"step 2 of the setup\" && \\\necho \"step 3 of the setup\" && \\\necho \"step 4 of the setup\" && \\\necho \"step 5 of the setup\" && \\\necho \"step 6 of the setup\" && \\\necho \"step 7 of the setup\" && \\\necho \"step 8 of the setup\" && \\\necho \"step 9 of the setup\" && \\\necho \"step 10 of the setup\" && \\\necho \"step 11 of the setup\" && \\\necho \"step 12 of the setup\" && \\\necho \"step 13 of the setup\" && \\\necho \"step 14 of the setup\" && \\\necho \"step 15 of the setup\" && \\\necho \"step 16 of the setup\" && \\\necho \"step 17 of the setup\" && \\\necho \"step 18 of the setup\" && \\\necho \"step 19 of the setup\" && \\\necho \"step 20 of the setup\" && \\\necho \"step 21 of the setup\" && \\\necho \"step 22 of the setup\" && \\\necho \"step 23 of the setup\" && \\\necho \"step 24 of the setup\" && \\\necho \"step 25 of the setup\" && \\\necho \"step 26 of the setup\" && \\\necho \"step 27 of the setup\" && \\\necho \"step 28 of the setup\" && \\\necho \"step 29 of the setup\" && \\\necho done\n› 1. Yes, proceed (y)\n2. No, and tell Codex what to do differently (esc)"
+ },
+ "codex_approval_nav_60x30": {
+  "harness": "codex",
+  "menu": "Would you like to run the following command?\nEnvironment: local\nReason: Do you want to allow creating a.txt in the\nworkspace with the requested contents?\n$ printf hi > a.txt\n1. Yes, proceed (y)\n› 2. Yes, and don't ask again for commands that start with\n`printf hi > a.txt` (p)\n3. No, and tell Codex what to do differently (esc)"
+ },
+ "codex_hooks_review_60x30": {
+  "harness": "codex",
+  "menu": "Hooks need review\n2 hooks are new or changed.\nHooks can run outside the sandbox after you trust them.\n› 1. Review hooks\n2. Trust all and continue\n3. Continue without trusting (hooks won't run)"
+ },
+ "codex_hooks_review_nav_60x30": {
+  "harness": "codex",
+  "menu": "Hooks need review\n2 hooks are new or changed.\nHooks can run outside the sandbox after you trust them.\n1. Review hooks\n› 2. Trust all and continue\n3. Continue without trusting (hooks won't run)"
+ },
+ "codex_question_60x30": {
+  "harness": "codex",
+  "menu": "which color do I prefer, with options Red, Green, Blue\n(each with a short description). Do nothing else.\nQuestion 1/1 (1 unanswered)\nWhich color do you prefer?\n› 1. Red                A bold, warm color.\n2. Green              A fresh, natural color.\n3. Blue               A calm, cool color.\n4. None of the above  Optionally, add details in notes\n(tab)"
+ },
+ "codex_question_ja_45x30": {
+  "harness": "codex",
+  "menu": "└ (no output)\nQuestion 1/1 (1 unanswered)\nどこまで直しますか？\n› 1. 全部               全体を修正しま\nす。\n2. 一部               一部を修正しま\nす。\n3. None of the above  Optionally, add\ndetails in notes\n(tab)"
+ },
+ "codex_question_nav_60x30": {
+  "harness": "codex",
+  "menu": "which color do I prefer, with options Red, Green, Blue\n(each with a short description). Do nothing else.\nQuestion 1/1 (1 unanswered)\nWhich color do you prefer?\n1. Red                A bold, warm color.\n› 2. Green              A fresh, natural color.\n3. Blue               A calm, cool color.\n4. None of the above  Optionally, add details in notes\n(tab)"
+ },
+ "codex_questions_45x30": {
+  "harness": "codex",
+  "menu": "questions: 1) which color (Red, Green,\nBlue), 2) which size (Small, Large). Short\ndescriptions. Nothing else.\nQuestion 1/2 (2 unanswered)\nWhich color do you prefer?\n› 1. Red                Bold and warm.\n2. Green              Fresh and\nnatural.\n3. Blue               Calm and cool.\n4. None of the above  Optionally, add\ndetails in notes\n(tab)"
+ },
+ "codex_questions_second_45x30": {
+  "harness": "codex",
+  "menu": "questions: 1) which color (Red, Green,\nBlue), 2) which size (Small, Large). Short\ndescriptions. Nothing else.\nQuestion 2/2 (1 unanswered)\nWhich size do you prefer?\n› 1. Small              Compact and\nlightweight.\n2. Large              Spacious and\nsubstantial.\n3. None of the above  Optionally, add\ndetails in notes\n(tab)"
+ },
+ "codex_trust_60x30": {
+  "harness": "codex",
+  "menu": "Folder access\n/tmp/chatcap/codex1\nTrust this folder? Codex can read, edit, and run files\nhere, subject to your permission settings. Folder\nsettings can run code automatically, even without a\nmodel request. Continue only if you trust these files.\nYour trust decision will be saved.\n› 1. Trust and continue\n2. Quit"
+ },
+ "codex_update_45x30": {
+  "harness": "codex",
+  "menu": "Update available · 0.156.1 → 0.159.0\nRelease notes:\nhttps://github.com/openai/codex/releases/\nlatest\n› 1. Update now (runs `npm install -g\n@openai/codex`)\n2. Skip\n3. Skip until next version"
+ },
+ "codex_update_60x30": {
+  "harness": "codex",
+  "menu": "Update available · 0.156.1 → 0.159.0\nRelease notes:\nhttps://github.com/openai/codex/releases/latest\n› 1. Update now (runs `npm install -g @openai/codex`)\n2. Skip\n3. Skip until next version"
+ },
+ "copilot_edit_60x30": {
+  "harness": "copilot",
+  "menu": "Edit file\n────────────────────────────────────────────────────────\n╭──────────────────────────────────────────────────────╮\n│ a.txt\n│ 1 + hi\n╰──────────────────────────────────────────────────────╯\nDo you want to edit a.txt?\n❯ 1. Yes\n2. Yes, and approve all file operations for the rest\nof the running session\n3. No, and tell Copilot what to do differently (Esc to\nstop)"
+ },
+ "copilot_mcp_60x30": {
+  "harness": "copilot",
+  "menu": "Create issue\n────────────────────────────────────────────────────────\n╭──────────────────────────────────────────────────────╮\n│ {\n│ \"title\": \"Fix build\"\n│ }\n╰──────────────────────────────────────────────────────╯\nDo you want to use this tool?\n❯ 1. Yes\n2. Yes, and approve tool \"Create issue\" from server\n\"github\" for the rest of the running session\n3. Yes, and approve all tools from server \"github\" for\nthe rest of the running session\n4. No, and tell Copilot what to do differently (Esc to\nstop)"
+ },
+ "copilot_permission_45x30": {
+  "harness": "copilot",
+  "menu": "Run shell command\n─────────────────────────────────────────\n╭───────────────────────────────────────╮\n│ rm -rf build\n╰───────────────────────────────────────╯\nDo you want to run this command?\n❯ 1. Yes\n2. Yes, and approve `rm` for the rest\nof the running session\n3. No, and tell Copilot what to do\ndifferently (Esc to stop)"
+ },
+ "copilot_permission_60x30": {
+  "harness": "copilot",
+  "menu": "Run shell command\n────────────────────────────────────────────────────────\n╭──────────────────────────────────────────────────────╮\n│ rm -rf build\n╰──────────────────────────────────────────────────────╯\nDo you want to run this command?\n❯ 1. Yes\n2. Yes, and approve `rm` for the rest of the running\nsession\n3. No, and tell Copilot what to do differently (Esc to\nstop)"
+ },
+ "copilot_permission_feedback_60x30": {
+  "harness": "copilot",
+  "menu": "Run shell command\n────────────────────────────────────────────────────────\n╭──────────────────────────────────────────────────────╮\n│ rm -rf build\n╰──────────────────────────────────────────────────────╯\nDo you want to run this command?\n1. Yes\n2. Yes, and approve `rm` for the rest of the running\nsession\n❯ 3. use trash instead (Esc to stop)"
+ },
+ "copilot_permission_nav_60x30": {
+  "harness": "copilot",
+  "menu": "Run shell command\n────────────────────────────────────────────────────────\n╭──────────────────────────────────────────────────────╮\n│ rm -rf build\n╰──────────────────────────────────────────────────────╯\nDo you want to run this command?\n1. Yes\n❯ 2. Yes, and approve `rm` for the rest of the running\nsession\n3. No, and tell Copilot what to do differently (Esc to\nstop)"
+ },
+ "grok_approval_parked_60x30": {
+  "harness": "grok",
+  "menu": "›  Run a command for the mock scenario\n│ echo danger > mock_danger.txt\n← → narrow scope\n1 (○) Yes, and don't ask again for anything (always\n2 (●) Yes, proceed\n3 (○) No, reject (type to add feedback)\n4 (○) Never allow: echo"
+ },
+ "grok_approval_rm_60x30": {
+  "harness": "grok",
+  "menu": "›  Run a command for the mock scenario\n│ rm -f mock_touch.txt\n← → narrow scope  ·  e edit pattern\n1 (○) Yes, and don't ask again for anything (always\n2 (○) Always allow: rm -f mock_touch.txt\n3 (●) Yes, proceed\n4 (○) No, reject (type to add feedback)\n5 (○) Never allow: rm -f"
+ },
+ "grok_approval_rm_prevalways_60x30": {
+  "harness": "grok",
+  "menu": "›  Run a command for the mock scenario\n│ rm -f mock_danger.txt\n← → narrow scope  ·  e edit pattern\n1 (○) Yes, and don't ask again for anything (always\n2 (●) Always allow: rm -f mock_danger.txt\n3 (○) Yes, proceed\n4 (○) No, reject (type to add feedback)\n5 (○) Never allow: rm -f"
+ },
+ "grok_approval_rm_prevonce_60x30": {
+  "harness": "grok",
+  "menu": "›  Run a command for the mock scenario\n│ rm -f mock_shell.txt\n← → narrow scope  ·  e edit pattern\n1 (○) Yes, and don't ask again for anything (always\n2 (○) Always allow: rm -f mock_shell.txt\n3 (●) Yes, proceed\n4 (○) No, reject (type to add feedback)\n5 (○) Never allow: rm -f"
+ },
+ "grok_approval_shell_45x30": {
+  "harness": "grok",
+  "menu": "›  Run a command for the mock scena…\n│ echo hello-from-mock >·\n┆ mock_shell.txt &&·\n┆ cat mock_shell.txt\n← → narrow scope\n1 (○) Yes, and don't ask again for a\n2 (●) Yes, proceed\n3 (○) No, reject (type to add feedba\n4 (○) Never allow: echo"
+ },
+ "grok_approval_shell_60x30": {
+  "harness": "grok",
+  "menu": "›  Run a command for the mock scenario\n│ echo hello-from-mock > mock_shell.txt &&·\n┆ cat mock_shell.txt\n← → narrow scope\n1 (○) Yes, and don't ask again for anything (always\n2 (●) Yes, proceed\n3 (○) No, reject (type to add feedback)\n4 (○) Never allow: echo"
+ },
+ "grok_approval_shell_defreject_60x30": {
+  "harness": "grok",
+  "menu": "›  Run a command for the mock scenario\n│ echo danger > mock_danger.txt\n← → narrow scope\n1 (○) Yes, and don't ask again for anything (always\n2 (○) Yes, proceed\n3 (●) No, reject (type to add feedback)\n4 (○) Never allow: echo"
+ },
+ "grok_approval_shell_nav_60x30": {
+  "harness": "grok",
+  "menu": "›  Run a command for the mock scenario\n│ echo hello-from-mock > mock_shell.txt &&·\n┆ cat mock_shell.txt\n← → narrow scope\n1 (○) Yes, and don't ask again for anything (always\n2 (○) Yes, proceed\n3 (●) No, reject (type to add feedback)\n4 (○) Never allow: echo"
+ },
+ "grok_approval_shell_prev2_60x30": {
+  "harness": "grok",
+  "menu": "›  Run a command for the mock scenario\n│ echo danger > mock_danger.txt\n← → narrow scope\n1 (○) Yes, and don't ask again for anything (always\n2 (●) Yes, proceed\n3 (○) No, reject (type to add feedback)\n4 (○) Never allow: echo"
+ },
+ "grok_approval_shell_prev3_60x30": {
+  "harness": "grok",
+  "menu": "›  Run a command for the mock scenario\n│ echo danger > mock_danger.txt\n← → narrow scope\n1 (○) Yes, and don't ask again for anything (always\n2 (●) Yes, proceed\n3 (○) No, reject (type to add feedback)\n4 (○) Never allow: echo"
+ },
+ "grok_approval_write_45x30": {
+  "harness": "grok",
+  "menu": "›  Allow Edit to /V…/mock_write.txt?\n1 (○) Yes, and don't ask again for a\n2 (○) Yes, allow all edits during th\n3 (●) Yes\n4 (○) No, reject (type to add feedba"
+ },
+ "grok_approval_write_60x30": {
+  "harness": "grok",
+  "menu": "›  Allow Edit to /Volumes/SPStream…/mock_write.txt?\n1 (○) Yes, and don't ask again for anything (always\n2 (○) Yes, allow all edits during this session\n3 (●) Yes\n4 (○) No, reject (type to add feedback)"
+ },
+ "grok_ask_60x30": {
+  "harness": "grok",
+  "menu": "Which color do you prefer?\n1 (○) Red    A warm color\n2 (○) Green  The color of leaves\n3 (○) Blue   The color of the sky\nz (○) Type your answer here\n↑/↓ navigate · y copy                Enter:submit"
+ },
+ "grok_ask_input_60x30": {
+  "harness": "grok",
+  "menu": "Which color do you prefer?\n1 (○) Red    A warm color\n2 (○) Green  The color of leaves\n3 (○) Blue   The color of the sky\nz (●) ❯\n↑/↓ navigate · y copy                  Enter:edit"
+ },
+ "grok_ask_parked_60x30": {
+  "harness": "grok",
+  "menu": "Which color do you prefer?\n1 (○) Red    A warm color\n2 (○) Green  The color of leaves\n3 (○) Blue   The color of the sky\nz (○) Type your answer here\n↑/↓ navigate · y copy                Enter:submit"
+ },
+ "grok_ask_typed_60x30": {
+  "harness": "grok",
+  "menu": "Which color do you prefer?\n1 (○) Red    A warm color\n2 (○) Green  The color of leaves\n3 (○) Blue   The color of the sky\nz (●) ❯ Purple\n↑/↓ navigate · y copy                  Enter:edit"
+ },
+ "grok_trust_60x30": {
+  "harness": "grok",
+  "menu": "Do you trust the contents of this directory?\n/Volumes/SPStreamS05/orca/notes/ssh-term-harness-more/verify\nGrok Build may run or modify contents in this directory,\nposing security risks.\nYes, proceed                 y\nNo, quit                     n"
+ },
+ "omp_approval_45x30": {
+  "harness": "omp",
+  "menu": "Command: echo approved > x.txt\n❯ Approve\nDeny"
+ },
+ "omp_approval_60x30": {
+  "harness": "omp",
+  "menu": "Command: echo approved > x.txt\n❯ Approve\nDeny"
+ },
+ "omp_approval_nav_60x30": {
+  "harness": "omp",
+  "menu": "Command: echo approved > x.txt\nApprove\n❯ Deny"
+ },
+ "omp_ask_45x30": {
+  "harness": "omp",
+  "menu": "Which color do you prefer?\n├───────────────────────────────────────────┤\n❯ ○ Red\n○ Green\n○ Blue\n○ Other (type your own)"
+ },
+ "omp_ask_60x30": {
+  "harness": "omp",
+  "menu": "Which color do you prefer?\n├──────────────────────────────────────────────────────────┤\n❯ ○ Red\n○ Green\n○ Blue\n○ Other (type your own)"
+ },
+ "omp_ask_nav_60x30": {
+  "harness": "omp",
+  "menu": "Which color do you prefer?\n├──────────────────────────────────────────────────────────┤\n○ Red\n❯ ○ Green\n○ Blue\n○ Other (type your own)"
+ },
+ "omp_multi_60x30": {
+  "harness": "omp",
+  "menu": "Which fruits do you like?\n├──────────────────────────────────────────────────────────┤\n❯ ☐ Apple\n☐ Banana\n☐ Cherry\n☐ Other (type your own)"
+ },
+ "omp_multi_toggled_60x30": {
+  "harness": "omp",
+  "menu": "Which fruits do you like?\n├──────────────────────────────────────────────────────────┤\n☑ Apple\n☐ Banana\n❯ ☑ Cherry\n☐ Other (type your own)"
+ },
+ "omp_note_ask_45x30": {
+  "harness": "omp",
+  "menu": "Which color do you prefer?\n├───────────────────────────────────────────┤\n❯ ○ Red\n○ Green\n○ Blue\n○ Other (type your own)"
+ },
+ "omp_note_ask_60x30": {
+  "harness": "omp",
+  "menu": "Which color do you prefer?\n├──────────────────────────────────────────────────────────┤\n❯ ○ Red\n○ Green\n○ Blue\n○ Other (type your own)"
+ },
+ "omp_note_noted_45x30": {
+  "harness": "omp",
+  "menu": "Which color do you prefer?\n├───────────────────────────────────────────┤\n○ Red\n❯ ○ Green  ✎ note\n○ Blue\n○ Other (type your own)"
+ },
+ "omp_note_noted_60x30": {
+  "harness": "omp",
+  "menu": "Which color do you prefer?\n├──────────────────────────────────────────────────────────┤\n○ Red\n❯ ○ Green  ✎ note\n○ Blue\n○ Other (type your own)"
+ },
+ "omp_questions_60x30": {
+  "harness": "omp",
+  "menu": "Which color?\n├──────────────────────────────────────────────────────────┤\n❯ ○ Red\n○ Green\n○ Blue\n○ Other (type your own)"
+ },
+ "omp_questions_review_45x30": {
+  "harness": "omp",
+  "menu": "Review answers\n├───────────────────────────────────────────┤\n1. color: Red\n2. fruits: Apple\n❯ Submit"
+ },
+ "omp_questions_review_60x30": {
+  "harness": "omp",
+  "menu": "Review answers\n├──────────────────────────────────────────────────────────┤\n1. color: Red\n2. fruits: Apple\n❯ Submit"
+ },
+ "omp_questions_review_scrolled_60x20": {
+  "harness": "omp",
+  "menu": "Review answers\n├──────────────────────────────────────────────────────────┤\n1. q1: A                                               █\n2. q2: A                                               █\n3. q3: A                                               █\n4. q4: A\n5. q5: A\n6. q6: A"
+ },
+ "opencode_approval_edit_60x30": {
+  "harness": "opencode",
+  "menu": "△ Permission required\n→ Edit mock_write.txt\n1 + written by the mock model\nAllow once   Always allow   Reject"
+ },
+ "opencode_approval_edit_always_60x30": {
+  "harness": "opencode",
+  "menu": "△ Permission required\n→ Edit mock_write.txt\nThis will always allow edit for this project.\nAllow once   Always allow   Reject"
+ },
+ "opencode_approval_fullscreen_45x30": {
+  "harness": "opencode",
+  "menu": "△ Permission required\n$ echo hello-from-mock\nAllow once   Always allow   Reject"
+ },
+ "opencode_approval_shell_45x30": {
+  "harness": "opencode",
+  "menu": "△ Permission required\n$ echo hello-from-mock\nAllow once   Always allow   Reject"
+ },
+ "opencode_approval_shell_60x30": {
+  "harness": "opencode",
+  "menu": "△ Permission required\n$ echo hello-from-mock > mock_shell.txt && cat\nmock_shell.txt\nAllow once   Always allow   Reject"
+ },
+ "opencode_approval_shell_nav1_45x30": {
+  "harness": "opencode",
+  "menu": "△ Permission required\nThis will always allow the\nfollowing patterns for this\nproject.\n- echo *\nAllow once   Always allow   Reject"
+ },
+ "opencode_approval_shell_nav1_60x30": {
+  "harness": "opencode",
+  "menu": "△ Permission required\nThis will always allow the following patterns for\nthis project.\n- echo *\n- cat *\nAllow once   Always allow   Reject"
+ },
+ "opencode_approval_shell_nav2_60x30": {
+  "harness": "opencode",
+  "menu": "△ Permission required\n$ echo hello-from-mock > mock_shell.txt && cat\nmock_shell.txt\nAllow once   Always allow   Reject"
+ },
+ "opencode_ask_60x30": {
+  "harness": "opencode",
+  "menu": "Questions\nWhich color do you prefer?\n1. Red\nA warm color\n2. Green\nThe color of leaves\n3. Blue\nThe color of the sky\n4. Type your own answer"
+ },
+ "opencode_ask_nav_60x30": {
+  "harness": "opencode",
+  "menu": "Questions\nWhich color do you prefer?\n1. Red\nA warm color\n2. Green\nThe color of leaves\n3. Blue\nThe color of the sky\n4. Type your own answer"
+ },
+ "opencode_ask_typed_60x30": {
+  "harness": "opencode",
+  "menu": "Questions\nWhich color do you prefer?\n1. Red\nA warm color\n2. Green\nThe color of leaves\n3. Blue\nThe color of the sky\n4. Type your own answer"
+ },
+ "qwen_approval_shell_45x30": {
+  "harness": "qwen",
+  "menu": "? Shell echo hello-from-mock >          ←\nmock_shell.txt && cat mock_shell.txt\n(Run a command for the mock scenario)\necho hello-from-mock > mock_shell.t\n&& cat mock_shell.txt\nAllow execution of: 'echo'?\n› 1. Yes, allow once\n2. Always allow run 'echo *' comma…\n3. Always allow run 'echo *' comma…\n4. No, suggest changes (esc)"
+ },
+ "qwen_approval_shell_60x30": {
+  "harness": "qwen",
+  "menu": "? Shell echo hello-from-mock > mock_shell.txt && cat   ←\nmock_shell.txt (Run a command for the mock scenario)\necho hello-from-mock > mock_shell.txt && cat\nmock_shell.txt\nAllow execution of: 'echo'?\n› 1. Yes, allow once\n2. Always allow run 'echo *' commands in this pro…\n3. Always allow run 'echo *' commands for this us…\n4. No, suggest changes (esc)"
+ },
+ "qwen_approval_shell_auto_60x30": {
+  "harness": "qwen",
+  "menu": "? Shell echo hello-from-mock > mock_shell.txt && cat   ←\nmock_shell.txt (Run a command for the mock scenario)\n⚠ Auto Mode couldn't classify this action\n(Classifier stage 1 unavailable). Review it\nmanually. Switching to Default Mode is\nrecommended if you want to continue without the\nclassifier.\necho hello-from-mock > mock_shell.txt && cat\nmock_shell.txt\nAllow execution of: 'echo'?\n› 1. Yes, allow once\n2. Switch to Default Mode and allow once (recomme…\n3. No, suggest changes (esc)"
+ },
+ "qwen_approval_shell_ja_60x30": {
+  "harness": "qwen",
+  "menu": "? Shell echo hello-from-mock > mock_shell.txt && cat   ←\nmock_shell.txt (Run a command for the mock scenario)\necho hello-from-mock > mock_shell.txt && cat\nmock_shell.txt\n'echo' の実行を許可しますか?\n› 1. はい(今回のみ許可)\n2. このプロジェクトでrun 'echo *' commandsを常に…\n3. このユーザーにrun 'echo *' commandsを常に許可\n4. いいえ、変更を提案 (Esc)"
+ },
+ "qwen_approval_shell_nav_60x30": {
+  "harness": "qwen",
+  "menu": "? Shell echo hello-from-mock > mock_shell.txt && cat   ←\nmock_shell.txt (Run a command for the mock scenario)\necho hello-from-mock > mock_shell.txt && cat\nmock_shell.txt\nAllow execution of: 'echo'?\n1. Yes, allow once\n› 2. Always allow run 'echo *' commands in this pro…\n3. Always allow run 'echo *' commands for this us…\n4. No, suggest changes (esc)"
+ },
+ "qwen_approval_shell_untrusted_60x30": {
+  "harness": "qwen",
+  "menu": "? Shell echo hello-from-mock > mock_shell.txt && cat   ←\nmock_shell.txt (Run a command for the mock scenario)\necho hello-from-mock > mock_shell.txt && cat\nmock_shell.txt\nAllow execution of: 'echo'?\n› 1. Yes, allow once\n2. No, suggest changes (esc)"
+ },
+ "qwen_approval_write_45x30": {
+  "harness": "qwen",
+  "menu": "? WriteFile Writing to mock_write.txt ←\n1 written by the mock model\nApply this change?\n› 1. Yes, allow once\n2. Yes, allow always\n3. No, suggest changes (esc)"
+ },
+ "qwen_approval_write_60x30": {
+  "harness": "qwen",
+  "menu": "? WriteFile Writing to mock_write.txt ←\n1 written by the mock model\nApply this change?\n› 1. Yes, allow once\n2. Yes, allow always\n3. No, suggest changes (esc)"
+ },
+ "qwen_approval_write_editor_60x30": {
+  "harness": "qwen",
+  "menu": "? WriteFile Writing to mock_write.txt ←\n1 written by the mock model\nApply this change?\n› 1. Yes, allow once\n2. Yes, allow always\n3. Modify with external editor\n4. No, suggest changes (esc)"
+ },
+ "qwen_approval_write_ja_60x30": {
+  "harness": "qwen",
+  "menu": "? WriteFile Writing to mock_write.txt ←\n1 written by the mock model\nこの変更を適用しますか?\n› 1. はい(今回のみ許可)\n2. はい、常に許可\n3. いいえ、変更を提案 (Esc)"
+ },
+ "qwen_approval_write_untrusted_60x30": {
+  "harness": "qwen",
+  "menu": "? WriteFile Writing to mock_write.txt ←\n1 written by the mock model\nApply this change?\n› 1. Yes, allow once\n2. No, suggest changes (esc)"
+ },
+ "qwen_ask_60x30": {
+  "harness": "qwen",
+  "menu": "? AskUserQuestion Ask user 1 question ←\nColor\nWhich color do you prefer?\n❯ 1. Red\nA warm color\n2. Green\nThe color of leaves\n3. Blue\nThe color of the sky\n4. Type something..."
+ },
+ "qwen_ask_nav_60x30": {
+  "harness": "qwen",
+  "menu": "? AskUserQuestion Ask user 1 question ←\nColor\nWhich color do you prefer?\n1. Red\nA warm color\n❯ 2. Green\nThe color of leaves\n3. Blue\nThe color of the sky\n4. Type something..."
+ }
+}

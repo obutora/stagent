@@ -64,7 +64,7 @@ func startRelayHost(t *testing.T, bin string) *relayHost {
 			}
 		}
 	})
-	h := &relayHost{home: home, l: l, a: startBridgeFor(t, bin, home)}
+	h := &relayHost{home: home, l: l, a: startBridgeFor(t, bin, home, home)}
 	// Checkouts in the home are the host's (a watch folder).
 	h.a.call(t, wire.MethodWorktreeWatch, wire.WorktreeWatchParams{Add: home}, nil)
 	return h

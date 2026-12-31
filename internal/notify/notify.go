@@ -2,8 +2,9 @@
 // topic, a generic webhook and/or a chat destination (Discord, Slack,
 // Telegram). Sending is asynchronous through a small
 // bounded queue; nothing here ever carries terminal output (callers only
-// pass wire.NotificationData, whose body is a fixed phrase). Every push is
-// titled with the host it comes from, and the last failure of each channel
+// pass wire.NotificationData). How much of a notification is sent is
+// notify.content's (compose, in content.go); above its lowest level every
+// push is titled with the host. The last failure of each channel
 // is kept (on disk, across restarts) until a push to it succeeds. On ntfy,
 // the notifications of one session share a sequence ID: a newer one
 // replaces the older, and Clear dismisses it. On Discord and Telegram, a
@@ -75,12 +76,13 @@ type Sender struct {
 	wg    sync.WaitGroup
 }
 
-// job is a push of n (sessions: a digest's) or, by op, what follows a
+// job is a push of ns (sessions: a digest's) or, by op, what follows a
 // session settling or the config changing.
 type job struct {
 	cfg      wire.NotifyConfig
-	n        wire.NotificationData
-	sessions []string // a digest's sessions (n has none); nil otherwise
+	ns       []wire.NotificationData
+	session  string   // what opClear and opResolve are about
+	sessions []string // a digest's sessions; nil otherwise
 	op       jobOp
 }
 
@@ -88,13 +90,14 @@ type jobOp int
 
 const (
 	opPush jobOp = iota
-	// opClear: session n.SessionID settled: its ntfy notification is
+	// opClear: the session settled: its ntfy notification is
 	// cleared and its chat messages resolved.
 	opClear
 	// opResolve: its chat messages only (a session gone over a restart).
 	opResolve
-	// opForget: chat messages sent through another chat URL are forgotten.
-	opForget
+	// opConfig: the config changed: chat messages sent through another
+	// chat URL are forgotten, the others reduced to notify.content.
+	opConfig
 )
 
 // NewSender returns a Sender keeping the last failure per channel in the
@@ -198,17 +201,17 @@ func (s *Sender) Send(cfg wire.NotifyConfig, n wire.NotificationData) bool {
 	if !Enabled(cfg) {
 		return true
 	}
-	return s.enqueue(job{cfg: cfg, n: n})
+	return s.enqueue(job{cfg: cfg, ns: []wire.NotificationData{n}})
 }
 
-// SendDigest queues the notifications of one digest window (see Fold) like
+// SendDigest queues the notifications of one digest window (see compose) like
 // Send. A chat message of several remembers their sessions: it is marked
 // resolved once they have all settled.
 func (s *Sender) SendDigest(cfg wire.NotifyConfig, ns []wire.NotificationData) bool {
 	if !Enabled(cfg) || len(ns) == 0 {
 		return true
 	}
-	j := job{cfg: cfg, n: Fold(ns, cfg.Lang)}
+	j := job{cfg: cfg, ns: ns}
 	if len(ns) > 1 {
 		j.sessions = []string{}
 		for _, n := range ns {
@@ -229,7 +232,7 @@ func (s *Sender) Clear(cfg wire.NotifyConfig, sessionID string) bool {
 	if sessionID == "" || !ntfy && cfg.Chat.URL == "" {
 		return true
 	}
-	return s.enqueue(job{cfg: cfg, n: wire.NotificationData{SessionID: sessionID}, op: opClear})
+	return s.enqueue(job{cfg: cfg, session: sessionID, op: opClear})
 }
 
 func (s *Sender) enqueue(j job) bool {
@@ -246,7 +249,7 @@ func (s *Sender) enqueue(j job) bool {
 	case s.queue <- j:
 		return true
 	default:
-		s.logf("notify: queue full, dropping %q", j.n.Title)
+		s.logf("notify: queue full, dropping a push")
 		return false
 	}
 }
@@ -290,20 +293,20 @@ func (s *Sender) deliver(j job) {
 		if j.cfg.Ntfy.Enabled && j.cfg.Ntfy.Topic != "" {
 			// Not a failed push (last_error): the notification stays, as
 			// on a server without clear.
-			if err := clearNtfy(ctx, s.client, j.cfg.Ntfy, j.n.SessionID); err != nil {
+			if err := clearNtfy(ctx, s.client, j.cfg.Ntfy, j.session); err != nil {
 				s.logf("notify: ntfy clear: %v (the server may predate clear, ntfy 2.16)", plain(err))
 			}
 		}
-		s.resolveChatRefs(j.cfg, j.n.SessionID)
+		s.resolveChatRefs(j.cfg, j.session)
 		return
 	case opResolve:
-		s.resolveChatRefs(j.cfg, j.n.SessionID)
+		s.resolveChatRefs(j.cfg, j.session)
 		return
-	case opForget:
-		s.forgetChatRefs(j.cfg)
+	case opConfig:
+		s.adjustChatRefs(j.cfg)
 		return
 	}
-	n := labelled(j.n, j.cfg.HostLabel, s.hostname)
+	n := compose(j.cfg, j.ns, s.hostname)
 	outs, m := s.push(ctx, j.cfg, n, true)
 	// Pushes keep going to a chat destination that fails (even one the
 	// service disabled); while the same kind of failure repeats, only the
@@ -337,12 +340,12 @@ type outcome struct {
 	err     error
 }
 
-// Push sends n, titled with the host (labelled), to every enabled channel
+// Push sends n, as cfg.Content has it (compose), to every enabled channel
 // of cfg synchronously and records each channel's outcome (LastErrors).
 // notify.test reports its error, which never contains the ntfy topic, the
 // webhook URL or the chat URL. A 429 is not resent.
 func (s *Sender) Push(ctx context.Context, cfg wire.NotifyConfig, n wire.NotificationData) error {
-	outs, _ := s.push(ctx, cfg, labelled(n, cfg.HostLabel, s.hostname), false)
+	outs, _ := s.push(ctx, cfg, compose(cfg, []wire.NotificationData{n}, s.hostname), false)
 	var errs []error
 	for _, o := range outs {
 		if o.err != nil {
@@ -352,7 +355,7 @@ func (s *Sender) Push(ctx context.Context, cfg wire.NotifyConfig, n wire.Notific
 	return errors.Join(errs...)
 }
 
-// push sends n, labelled already, to every enabled channel of cfg and
+// push sends n, composed already, to every enabled channel of cfg and
 // records and returns each channel's outcome, and names the message the
 // chat destination took (zero when none). With resend, a chat send
 // answered 429 with a wait of Timeout at most is sent once more after that

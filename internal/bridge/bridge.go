@@ -78,6 +78,10 @@ const (
 	targetRemove = "remove" // task.remove, worktree.remove
 	// targetPreview serves task.preview (git over the source checkout).
 	targetPreview = "preview"
+	// targetRestore serves session.restore_preview and session.restore: the
+	// daemon runs git over the work tree for up to minutes, and approvals
+	// and presence must not wait for that.
+	targetRestore = "restore"
 )
 
 // Bridge serves one app connection.
@@ -337,6 +341,8 @@ func (b *Bridge) dispatch(m *wire.Msg) {
 		b.relayDiscard(m)
 	case relayQueued[m.Method]:
 		b.enqueue(targetRelay, m, b.serveRelay)
+	case m.Method == wire.MethodSessionRestorePreview, m.Method == wire.MethodSessionRestore:
+		b.enqueue(targetRestore, m, b.forwardDaemon)
 	case wire.DaemonMethods[m.Method]:
 		b.enqueue(targetDaemon, m, b.forwardDaemon)
 	case b.github && wire.GitHubMethods[m.Method]:
@@ -349,7 +355,7 @@ func (b *Bridge) dispatch(m *wire.Msg) {
 			b.replyResult(m.ID, nil, err)
 			return
 		}
-		if !validSessionID(ref.ID) {
+		if !wire.ValidSessionID(ref.ID) {
 			b.replyResult(m.ID, nil, wire.Errorf(wire.ErrBadRequest, "%s: invalid session id %q", m.Method, ref.ID))
 			return
 		}
@@ -375,6 +381,7 @@ func (b *Bridge) hello(m *wire.Msg) (any, error) {
 	caps := []string{
 		wire.CapScreenMode, wire.CapSpawn, wire.CapHooks, wire.CapTranscript, wire.CapPush, wire.CapPushChat, wire.CapPersist,
 		wire.CapWorktrees, wire.CapRelay, wire.CapHostScreenBinary, wire.CapHostScreenTiles,
+		wire.CapTimeline,
 	}
 	if runtime.GOOS == "windows" {
 		caps = append(caps, wire.CapPersistShell)
@@ -410,21 +417,6 @@ func (b *Bridge) hello(m *wire.Msg) (any, error) {
 		res.Blocked = &wire.Blocked{Path: oe.Path, Owner: oe.Owner}
 	}
 	return res, nil
-}
-
-// validSessionID accepts the 16 lowercase hex chars of wire.NewSessionID,
-// which also keeps ids from escaping the holder socket directory.
-func validSessionID(id string) bool {
-	if len(id) != 16 {
-		return false
-	}
-	for i := 0; i < len(id); i++ {
-		c := id[i]
-		if (c < '0' || c > '9') && (c < 'a' || c > 'f') {
-			return false
-		}
-	}
-	return true
 }
 
 // ---------------------------------------------------------------------------

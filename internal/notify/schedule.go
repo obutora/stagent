@@ -26,10 +26,12 @@ const (
 
 // ReplaceKey is what n replaces and is replaced by: its schedule's for a
 // notification of a schedule's run, its window's for a limit window's
-// (usageReplaceKey), its request's for a delegation request's, else its
+// (usageReplaceKey, or what stands for it), its request's for a delegation request's, else its
 // session ("": none).
 func ReplaceKey(n wire.NotificationData) string {
 	switch {
+	case n.ReplaceKey != "":
+		return n.ReplaceKey
 	case n.ScheduleID != "":
 		return scheduleKeyPrefix + n.ScheduleID
 	case n.DelegationID != "":
@@ -53,8 +55,8 @@ func IsSessionKey(key string) bool {
 // linkValues are the values a link to n carries besides h: s=<session>,
 // or sc=<schedule> and r=<run> (when known), or an empty sc= for a digest
 // folding some schedule's notification (the host's schedules), or
-// u=<harness> for a limit window's (an empty u= for a digest folding one:
-// the host's usage screen either way), or dl=<request> for a delegation
+// u=<harness> for a limit window's (an empty u= for a digest folding one
+// or at notify.content minimal: the host's usage screen either way), or dl=<request> for a delegation
 // request's, or sg=1 for the suggestions.
 func linkValues(n wire.NotificationData) url.Values {
 	v := url.Values{}

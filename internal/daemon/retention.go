@@ -92,7 +92,7 @@ func (d *Daemon) sweepNow() {
 	if err != nil {
 		return
 	}
-	var dirs []dataDir
+	var all, dirs []dataDir // dirs: those of no live session
 	var total int64
 	for _, e := range entries {
 		if !e.IsDir() {
@@ -114,13 +114,19 @@ func (d *Daemon) sweepNow() {
 			return nil
 		})
 		total += dd.size
+		all = append(all, dd)
 		if !live[dd.id] {
 			dirs = append(dirs, dd)
 		}
 	}
 	sort.Slice(dirs, func(i, j int) bool { return dirs[i].newest.Before(dirs[j].newest) })
-	cutoff := time.Now().Add(-time.Duration(r.ScrollbackDays) * 24 * time.Hour)
+	cutoff := d.opts.Now().Add(-time.Duration(r.ScrollbackDays) * 24 * time.Hour)
 	limit := int64(r.ScrollbackTotalMiB) << 20
+	ids := make([]string, len(all))
+	for i, dd := range all {
+		ids[i] = dd.id
+	}
+	d.sweepStates(ids, cutoff)
 	for _, dd := range dirs {
 		if (!dd.newest.Before(cutoff) || kept[dd.id]) && total <= limit {
 			continue
@@ -128,7 +134,7 @@ func (d *Daemon) sweepNow() {
 		if d.holderAnswers(dd.id) {
 			continue
 		}
-		if err := os.RemoveAll(dd.path); err != nil {
+		if err := d.dropSession(dd.id); err != nil {
 			d.logf("daemon: retention: %v", err)
 			continue
 		}

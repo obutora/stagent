@@ -62,7 +62,7 @@ func parseAttachArgs(args []string) (o attachOptions, ok bool) {
 	if o.id != "" && o.last {
 		return fail("give either a session ID or --last, not both")
 	}
-	if o.id != "" && !validID(o.id) {
+	if o.id != "" && !wire.ValidSessionID(o.id) {
 		return fail("invalid session id %q (want 16 lowercase hex characters)", o.id)
 	}
 	k, err := parseDetachKey(*key)
@@ -89,21 +89,6 @@ func parseDetachKey(s string) (byte, error) {
 		}
 	}
 	return 0, fmt.Errorf("--detach-key %q: want ctrl-X with X one of @, a-z, \\, ], ^, _", s)
-}
-
-// validID accepts the 16 lowercase hex chars of wire.NewSessionID, which
-// also keeps ids from escaping the holder socket directory.
-func validID(id string) bool {
-	if len(id) != 16 {
-		return false
-	}
-	for i := range len(id) {
-		c := id[i]
-		if (c < '0' || c > '9') && (c < 'a' || c > 'f') {
-			return false
-		}
-	}
-	return true
 }
 
 // errChoose is a session selection failure (exit code exitUsage).

@@ -127,18 +127,3 @@ func (d *daemonRecord) drop() {
 		d.c = nil
 	}
 }
-
-// validSessionID reports whether id is a stagent session id (16 lowercase
-// hex characters, see wire.NewSessionID); it becomes part of the holder's
-// address.
-func validSessionID(id string) bool {
-	if len(id) != 16 {
-		return false
-	}
-	for _, c := range []byte(id) {
-		if (c < '0' || c > '9') && (c < 'a' || c > 'f') {
-			return false
-		}
-	}
-	return true
-}

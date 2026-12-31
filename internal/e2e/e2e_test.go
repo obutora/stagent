@@ -70,8 +70,9 @@ type app struct {
 	cond   *sync.Cond
 	notifs []*wire.Msg
 	// hangUp, when set, closes the bridge's stdin and waits until it
-	// exited (startBridgeFor).
-	hangUp func()
+	// exited; kill kills the bridge's whole process group instead
+	// (startBridgeFor).
+	hangUp, kill func()
 }
 
 type pipeRW struct {
@@ -315,6 +316,14 @@ func TestBridgeEndToEnd(t *testing.T) {
 	if !strings.Contains(string(sb.Data), "screen-start") || !strings.Contains(string(sb.Data), "second:abc") ||
 		sb.End-sb.Start != int64(len(sb.Data)) || sb.Start != sb.First {
 		t.Fatalf("scrollback = start %d end %d first %d data %q", sb.Start, sb.End, sb.First, sb.Data)
+	}
+
+	// What the holder noted beside that output comes from the daemon.
+	var tl wire.TimelineResult
+	a.call(t, wire.MethodSessionTimeline, wire.SessionRef{ID: s2.ID}, &tl)
+	if !slices.Contains(hello.Capabilities, wire.CapTimeline) || tl.First != sb.First || tl.End != sb.End || len(tl.Points) == 0 ||
+		!slices.Equal(tl.Sizes, []wire.TimelineSize{{Offset: 0, Cols: 60, Rows: 10}}) || len(tl.Turns) != 0 {
+		t.Fatalf("timeline = %+v (capabilities %q), want that of %d bytes at 60x10", tl, hello.Capabilities, sb.End)
 	}
 
 	a.call(t, wire.MethodSessionSignal, wire.SignalParams{ID: s2.ID, Signal: wire.SignalKill}, nil)

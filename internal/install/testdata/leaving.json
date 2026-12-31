@@ -1,0 +1,96 @@
+{
+  "about": "What `stagent uninstall --level purge` leaves and takes, by the item the apps' \"Leave SSH Term\" screens show (paths relative to the home directory). uninstall_leaving_test.go checks it against a real purge; the apps' tests check that their screens show exactly these items.",
+  "stays": [
+    {
+      "id": "conversations",
+      "paths": [
+        ".claude/projects/-src-app/0a1b.jsonl",
+        ".codex/sessions/2026/12/30/rollout-0a1b.jsonl",
+        ".omp/agent/sessions/app/0a1b.jsonl",
+        ".pi/agent/sessions/app/0a1b.jsonl",
+        ".copilot/session-state/0a1b/events.jsonl",
+        ".qwen/projects/-src-app/chats/0a1b.jsonl",
+        ".local/share/opencode/opencode.db",
+        ".grok/sessions/app/0a1b/updates.jsonl",
+        ".gemini/antigravity-cli/brain/0a1b/.system_generated/logs/transcript_full.jsonl"
+      ]
+    },
+    {
+      "id": "repositories",
+      "paths": [
+        "src/app/.git/refs/heads/fix-login",
+        "src/app/main.go",
+        "src/app-worktrees/fix-login/.git",
+        "src/app-worktrees/fix-login/main.go"
+      ]
+    },
+    {
+      "id": "uploads",
+      "paths": [
+        ".ssh-term/uploads/photo.png"
+      ]
+    }
+  ],
+  "goes": [
+    {
+      "id": "shell_wrapper",
+      "paths": [
+        ".bashrc",
+        ".bash_profile",
+        ".zshrc",
+        ".config/fish/conf.d/ssh-term-stagent.fish"
+      ]
+    },
+    {
+      "id": "hooks",
+      "paths": [
+        ".claude/settings.json",
+        ".claude.json",
+        ".codex/hooks.json",
+        ".codex/config.toml",
+        ".omp/agent/extensions/ssh-term-stagent.ts",
+        ".pi/agent/extensions/ssh-term-stagent.ts",
+        ".copilot/hooks/ssh-term-stagent.json",
+        ".qwen/extensions/stagent/qwen-extension.json",
+        ".config/opencode/plugins/ssh-term-stagent.js",
+        ".grok/hooks/ssh-term-stagent.json",
+        ".gemini/config/hooks.json"
+      ]
+    },
+    {
+      "id": "service",
+      "paths": [
+        ".config/systemd/user/stagent.service"
+      ]
+    },
+    {
+      "id": "program",
+      "paths": [
+        ".ssh-term/agent/bin/stagent",
+        ".ssh-term/agent/manifest.json",
+        ".ssh-term/agent/host-id"
+      ]
+    },
+    {
+      "id": "records",
+      "paths": [
+        ".ssh-term/agent/config.json",
+        ".ssh-term/agent/state/events.log",
+        ".ssh-term/agent/state/sessions/00000000000000a1/000000.log",
+        ".ssh-term/agent/state/nicknames.json",
+        ".ssh-term/agent/state/tasks.json",
+        ".ssh-term/agent/state/schedules.json",
+        ".ssh-term/agent/state/suggestions.json",
+        ".ssh-term/agent/state/agents.json",
+        ".ssh-term/agent/state/usage-index.json",
+        ".ssh-term/agent/state/relay/0a1b/relay.md"
+      ]
+    },
+    {
+      "id": "turn_records",
+      "paths": [
+        "src/site/.git/refs/stagent/turns/00000000000000a1/1"
+      ]
+    }
+  ]
+}

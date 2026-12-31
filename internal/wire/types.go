@@ -185,6 +185,11 @@ type Session struct {
 	// listen on (omitted: none), which the daemon finds while an app
 	// watches (PROTOCOL.md "Listening ports").
 	Ports []Port `json:"ports,omitempty"`
+	// Permission is what the session's agent may do without asking the
+	// user. The daemon sets it on every session of a harness, empty when it
+	// cannot tell; what a holder sends is ignored. Omitted for other
+	// programs, and by daemons before it.
+	Permission *SessionPermission `json:"permission,omitempty"`
 }
 
 // Port is a TCP port a session's process tree listens on: Host is the
@@ -229,6 +234,13 @@ func NewSessionID() string {
 		panic(err)
 	}
 	return hex.EncodeToString(b[:])
+}
+
+// ValidSessionID accepts the 16 lowercase hex chars of NewSessionID, which
+// also keeps ids from escaping the directories, sockets and refs named after
+// them.
+func ValidSessionID(id string) bool {
+	return len(id) == 16 && strings.Trim(id, "0123456789abcdef") == ""
 }
 
 // AgentArgv is the program a command runs in the end: for `stagent task
@@ -351,6 +363,10 @@ type NotificationData struct {
 	// ("": none). Not part of the event: pushes title the notification
 	// "<label> <title>" (see notify's labelled), a digest of several never.
 	TaskLabel string `json:"-"`
+	// ProjectTitle is the title at notify.content project, for a
+	// notification whose Title may hold more than project names (a
+	// session's, a schedule's). Not part of the event.
+	ProjectTitle string `json:"-"`
 	// ScheduleID and RunID: a notification of reason "schedule" is about
 	// that run of that schedule (RunID absent when about the schedule:
 	// stopped after failures). It has no SessionID; ntfy's sequence ID
@@ -371,6 +387,10 @@ type NotificationData struct {
 	Window    string `json:"window,omitempty"`
 	ResetsAt  int64  `json:"resets_at,omitempty"`
 	ConfigDir string `json:"-"`
+	// ReplaceKey stands for the window of a pushed usage_limit
+	// notification that does not name it (notify.content minimal): what it
+	// replaces and is replaced by. Not part of the event.
+	ReplaceKey string `json:"-"`
 	// Usage: a digest folding some usage_limit notification; its links
 	// carry an empty u= (the host's usage screen). Not part of the event.
 	Usage bool `json:"-"`
@@ -390,7 +410,48 @@ type Approval struct {
 	ToolName  string `json:"tool_name,omitempty"`
 	Summary   string `json:"summary"` // human readable, e.g. the command line
 	CreatedAt int64  `json:"created_at"`
+	// Facts are what the tool call runs or changes, and where. They may
+	// hold secrets: they go to connected clients only, never into the
+	// event log (Missed), a push or a log. Omitted by daemons before them.
+	Facts *ApprovalFacts `json:"facts,omitempty"`
 }
+
+// ApprovalFacts are the facts of the tool call an approval is about, from
+// the harness's hook and the host: none of the agent's own words about it.
+// What could not be told is omitted.
+type ApprovalFacts struct {
+	// Cwd is the directory the call runs in, Branch the one checked out
+	// there. Without a branch, NoBranch is why (NoBranch*; omitted: it
+	// cannot be told).
+	Cwd      string `json:"cwd,omitempty"`
+	Branch   string `json:"branch,omitempty"`
+	NoBranch string `json:"no_branch,omitempty"`
+	// Command is the command line the call runs, as it is: line breaks,
+	// control characters and all. CommandCut is how many bytes at its end
+	// were left out.
+	Command    string `json:"command,omitempty"`
+	CommandCut int    `json:"command_cut,omitempty"`
+	// Files are the files the call changes; FilesCut is how many more
+	// there are. Outside: one of them is outside Cwd, past symlinks
+	// (omitted: it cannot be told; never told of a command).
+	Files    []ApprovalFile `json:"files,omitempty"`
+	FilesCut int            `json:"files_cut,omitempty"`
+	Outside  *bool          `json:"outside,omitempty"`
+}
+
+// ApprovalFile is a file a tool call changes: its absolute path as the
+// call names it, and where that leads past symlinks when it is elsewhere
+// (those Cwd itself is under not counted).
+type ApprovalFile struct {
+	Path string `json:"path"`
+	Real string `json:"real,omitempty"`
+}
+
+// ApprovalFacts.NoBranch values.
+const (
+	NoBranchDetached = "detached" // HEAD is a commit
+	NoBranchNoGit    = "no_git"   // Cwd is in no git checkout
+)
 
 // ApprovalResolvedData is Event.Data for approval_resolved.
 type ApprovalResolvedData struct {
@@ -647,6 +708,32 @@ type NotifyConfig struct {
 	// ran with CLAUDE_CODE_BRIDGE_SESSION_ID (the claude is connected to
 	// Remote Control, so the Claude app notifies too).
 	SkipWhenClaudeAppNotifies bool `json:"skip_when_claude_app_notifies"`
+	// Content is how much of a notification a push carries: Content*
+	// (default full). In-app notification events are not affected.
+	Content string `json:"content"`
+}
+
+// Values of notify.content.
+const (
+	// ContentMinimal: the title "SSH Term" and a fixed phrase.
+	ContentMinimal = "minimal"
+	// ContentProject: the title names the host, the agent and the project's
+	// folder; a fixed phrase. No nickname, task or schedule name, tool name
+	// or question.
+	ContentProject = "project"
+	// ContentFull: all of it, a nickname taken from the first prompt
+	// included.
+	ContentFull = "full"
+)
+
+// ValidContent reports whether v is a notify.content value ("" =
+// default).
+func ValidContent(v string) bool {
+	switch v {
+	case "", ContentMinimal, ContentProject, ContentFull:
+		return true
+	}
+	return false
 }
 
 // NotifyReasons selects the notification reasons that are pushed. A nil
@@ -792,6 +879,9 @@ func (c Config) WithDefaults() Config {
 	}
 	if c.Notify.Lang == "" {
 		c.Notify.Lang = LangEn
+	}
+	if c.Notify.Content == "" {
+		c.Notify.Content = ContentFull
 	}
 	nr := &c.Notify.Reasons
 	for _, f := range []struct {

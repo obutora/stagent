@@ -281,6 +281,46 @@ func TestSlowTargetsDoNotStallOthersAndEachTargetIsFIFO(t *testing.T) {
 	}
 }
 
+// A restore and its preview take git's time over a whole work tree: the
+// app's other requests to the daemon (approvals, presence) go on meanwhile,
+// and the restore waits for the preview.
+func TestARestoreDoesNotStallTheDaemonsOtherRequests(t *testing.T) {
+	l, a := startBridge(t)
+	release := make(chan struct{})
+	var mu sync.Mutex
+	var restores []string
+	serveFake(t, l.DaemonAddr, func(ctx context.Context, c *rpc.Conn, m *wire.Msg) (any, error) {
+		switch m.Method {
+		case wire.MethodSessionRestorePreview, wire.MethodSessionRestore:
+			mu.Lock()
+			restores = append(restores, m.Method)
+			mu.Unlock()
+			go func() {
+				<-release
+				c.Reply(m.ID, struct{}{})
+			}()
+			return rpc.Async, nil
+		}
+		return struct{}{}, nil
+	})
+	preview := a.goCall(wire.MethodSessionRestorePreview, "preview", wire.RestoreParams{ID: idA, Turn: 1})
+	restore := a.goCall(wire.MethodSessionRestore, "restore", wire.RestoreParams{ID: idA, Turn: 1, Token: "t"})
+	if e := a.call(t, wire.MethodPresenceSet, wire.PresenceSetParams{Foreground: true}, nil); e != nil {
+		t.Fatalf("presence.set during a preview: %v", e)
+	}
+	close(release)
+	for _, ch := range []<-chan *wire.Msg{preview, restore} {
+		if m := wait(t, ch); m.Error != nil {
+			t.Fatal(m.Error)
+		}
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(restores) != 2 || restores[0] != wire.MethodSessionRestorePreview {
+		t.Fatalf("the daemon got %q", restores)
+	}
+}
+
 func TestHolderRouting(t *testing.T) {
 	l, a := startBridge(t)
 

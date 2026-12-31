@@ -104,6 +104,7 @@ func (d *Daemon) notifyAutoStoppedLocked(s *wire.Schedule) {
 // and nobody is present at the run's session (sessionID, "" for none).
 func (d *Daemon) notifyScheduleLocked(s *wire.Schedule, n wire.NotificationData, sessionID string) {
 	n.Title, n.Reason, n.ScheduleID = s.Name, reasonSchedule, s.ID
+	n.ProjectTitle = d.scheduleProjectLabelLocked(s)
 	d.notifyOfRunLocked(n, sessionID)
 }
 
