@@ -188,6 +188,8 @@ func Wants(cfg wire.NotifyConfig, n wire.NotificationData) bool {
 		return on(r.UsageLimit)
 	case wire.ReasonDelegation:
 		return on(r.Delegation)
+	case wire.ReasonAsk:
+		return on(r.Ask)
 	case "exited":
 		return r.Exited == wire.ExitedAll || r.Exited == wire.ExitedError && n.Level == wire.LevelWarn
 	}
@@ -425,7 +427,7 @@ func labelled(n wire.NotificationData, hostLabel string, hostname func() (string
 		return n
 	}
 	sep := " · "
-	if n.Reason == "digest" {
+	if n.Reason == "digest" || n.Reason == wire.ReasonAsk {
 		sep = ": "
 	}
 	n.Title = label + sep + n.Title
@@ -639,7 +641,7 @@ func ntfyPriority(n wire.NotificationData) string {
 	switch {
 	case n.Level == wire.LevelError:
 		return "urgent"
-	case n.Level == wire.LevelWarn || n.Reason == "needs_approval":
+	case n.Level == wire.LevelWarn || n.Reason == "needs_approval" || n.Reason == wire.ReasonAsk:
 		return "high"
 	default:
 		return "default"
@@ -663,6 +665,8 @@ var reasonMarks = map[string]map[string]mark{
 		"":              {"arrows_counterclockwise", "🔄"},
 	},
 	"digest": {"": {"bell", "🔔"}},
+	// A host question's push: what the phone opens to answer.
+	wire.ReasonAsk: {"": {"speech_balloon", "💬"}},
 }
 
 // markOf is n's mark (zero: none). A question the agent asked has its own.

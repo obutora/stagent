@@ -25,6 +25,16 @@ func (e *OwnerError) Error() string {
 
 func (e *OwnerError) Is(target error) bool { return target == ErrForeignOwner }
 
+// UnsafeDirError reports that a stagent directory in a shared place is ours
+// but not private: a symlink, not a directory, or open to other users.
+// Nothing was read from or sent to it, and it is not repaired.
+type UnsafeDirError struct {
+	Path string
+	Why  string
+}
+
+func (e *UnsafeDirError) Error() string { return "refusing to use " + e.Path + ": " + e.Why }
+
 // ForeignOwned returns the first directory of l in a shared temporary
 // directory (a shared RunDir, the parent of a relocated DataDir) that
 // exists and belongs to another user, or nil. Unlike EnsureDirs it creates

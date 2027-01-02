@@ -52,7 +52,7 @@ func compose(cfg wire.NotifyConfig, ns []wire.NotificationData, hostname func() 
 // names alone. Any other is not trusted to hold only project names.
 func projectTitle(n wire.NotificationData) string {
 	switch n.Reason {
-	case "test", "digest", wire.ReasonUsageLimit, wire.ReasonSuggestion, wire.ReasonDelegation:
+	case "test", "digest", wire.ReasonUsageLimit, wire.ReasonSuggestion, wire.ReasonDelegation, wire.ReasonAsk:
 		return n.Title
 	}
 	return cmp.Or(n.ProjectTitle, minimalTitle)
@@ -74,7 +74,7 @@ func contentOf(v string) string {
 // whose body the daemon writes from phrases alone keep it.
 func projectBody(lang string, n wire.NotificationData) string {
 	switch n.Reason {
-	case "exited", "schedule", "test", "digest", wire.ReasonUsageLimit, wire.ReasonResume, wire.ReasonSuggestion, wire.ReasonDelegation:
+	case "exited", "schedule", "test", "digest", wire.ReasonUsageLimit, wire.ReasonResume, wire.ReasonSuggestion, wire.ReasonDelegation, wire.ReasonAsk:
 		return n.Body
 	}
 	return minimalBody(lang, n)
@@ -112,6 +112,8 @@ func minimalBody(lang string, n wire.NotificationData) string {
 		p = PhraseSuggestions
 	case wire.ReasonDelegation:
 		p = PhraseDelegationRequest
+	case wire.ReasonAsk:
+		p = PhraseAsk
 	}
 	return Text(lang, p)
 }
@@ -124,7 +126,7 @@ func minimal(lang string, n wire.NotificationData) wire.NotificationData {
 	m := wire.NotificationData{
 		Title: minimalTitle, Body: minimalBody(lang, n),
 		Level: n.Level, Reason: n.Reason, Count: n.Count, Question: n.Question,
-		SessionID: n.SessionID, ScheduleID: n.ScheduleID, RunID: n.RunID, DelegationID: n.DelegationID,
+		SessionID: n.SessionID, ScheduleID: n.ScheduleID, RunID: n.RunID, DelegationID: n.DelegationID, AskID: n.AskID,
 		Schedules: n.Schedules, Usage: n.Usage || isUsage(n),
 	}
 	if isUsage(n) {

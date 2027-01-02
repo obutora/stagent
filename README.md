@@ -462,6 +462,32 @@ on every app connected to the host, and in place of the session's name in
 push notifications. It outlives restarts of the daemon, stagent updates
 included, and goes when the session ends. Coding agents cannot set it.
 
+## Questions from scripts (`stagent ask`)
+
+On Linux and macOS a script can ask the phone a choice question and get
+the choice picked on its standard output:
+
+```sh
+if [ "$(stagent ask '本番に deploy する？' --choice yes --choice no)" = yes ]; then
+  ./deploy.sh
+fi
+```
+
+The question goes to the daemon over your user's socket and from there to
+the app over `stagent bridge`, inside SSH; it never goes into the
+terminal's output, the event log or a push — a push says only that a
+question came, with a link the app opens it from. The answer is one of
+the `--choice` values (2 to 6 of at most 40 characters; the question at
+most 500, no control characters), or none. Exit status: 0 a choice
+(printed), 1 closed without one, 2 timed out (`--timeout`, default 600
+seconds), 3 no phone can answer (no app has the host open in the
+foreground and questions are not pushed), 4 refused (a coding agent's process, past the
+limits, questions from this host turned off in the app, an unsafe run
+directory), 5 failed. Coding agents are refused as for the sessions
+above; one that escapes the parent walk can still only offer choices of
+its own, so a question gives it nothing it could not do without asking.
+See PROTOCOL.md ("Host questions").
+
 ## Usage and limit windows
 
 With the agent features on, the app shows the tokens the coding agents

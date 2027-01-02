@@ -94,6 +94,8 @@ var DaemonMethods = map[string]bool{
 	MethodSessionTimeline:       true,
 	MethodSessionRestorePreview: true,
 	MethodSessionRestore:        true,
+	MethodAskList:               true,
+	MethodAskAnswer:             true,
 	MethodRelayRecord:           true,
 	MethodDelegationAnswer:      true,
 	MethodDelegationGet:         true,
@@ -166,6 +168,11 @@ type WatchParams struct {
 	// Since is the last event seq the client has seen; events after it are
 	// returned in Missed. 0 replays nothing.
 	Since int64 `json:"since"`
+	// Ask: this watch takes host questions (ask.opened, ask.closed) and
+	// counts as an app that can answer them. The bridge restores it with
+	// the watch after a daemon restart; a coding agent's connection never
+	// gets them.
+	Ask bool `json:"ask,omitempty"`
 }
 
 type WatchResult struct {

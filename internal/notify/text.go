@@ -99,6 +99,10 @@ const (
 	PhraseScheduleNews
 	PhraseLimitNews
 	PhraseResumeNot
+	// The title and body of a host question's push (reason ask): fixed,
+	// nothing of the question.
+	PhraseAsk
+	PhraseAskBody
 	phraseCount
 )
 
@@ -175,6 +179,9 @@ var phrases = map[string][phraseCount]string{
 		PhraseScheduleNews: "A schedule has news",
 		PhraseLimitNews:    "A usage limit has news",
 		PhraseResumeNot:    "Not continued at the reset",
+
+		PhraseAsk:     "A question arrived",
+		PhraseAskBody: "Open SSH Term to answer it",
 	},
 	wire.LangJa: {
 		PhraseWaitingInput:        "入力待ち",
@@ -248,6 +255,9 @@ var phrases = map[string][phraseCount]string{
 		PhraseScheduleNews: "定期実行の知らせがあります",
 		PhraseLimitNews:    "使用量の上限の知らせがあります",
 		PhraseResumeNot:    "リセットで続けませんでした",
+
+		PhraseAsk:     "質問が届いています",
+		PhraseAskBody: "SSH Term を開いて答えてください",
 	},
 	wire.LangKo: {
 		PhraseWaitingInput:        "입력 대기",
@@ -321,6 +331,9 @@ var phrases = map[string][phraseCount]string{
 		PhraseScheduleNews: "예약 실행 알림이 있습니다",
 		PhraseLimitNews:    "사용 한도 알림이 있습니다",
 		PhraseResumeNot:    "초기화 시 계속하지 않았습니다",
+
+		PhraseAsk:     "질문이 도착했습니다",
+		PhraseAskBody: "SSH Term을 열어 답해 주세요",
 	},
 	wire.LangZh: {
 		PhraseWaitingInput:        "等待输入",
@@ -394,6 +407,9 @@ var phrases = map[string][phraseCount]string{
 		PhraseScheduleNews: "有定时运行的通知",
 		PhraseLimitNews:    "有用量上限的通知",
 		PhraseResumeNot:    "重置时未继续",
+
+		PhraseAsk:     "收到一个问题",
+		PhraseAskBody: "请打开 SSH Term 回答",
 	},
 }
 

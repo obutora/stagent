@@ -3,6 +3,33 @@
 Each release's section is its GitHub release notes (`scripts/release.sh`
 publishes it with the binaries).
 
+## 0.42.0
+
+### Added
+
+- Host questions (#1975, capability `ask`, Linux and macOS): `stagent ask
+  <question> --choice <value> --choice <value> [--timeout <seconds>]`
+  asks the phone a choice question and prints the choice picked (exit 0;
+  1 closed without one, 2 timed out, 3 no phone can answer, 4 refused,
+  5 failed). The question goes to the daemon over local IPC (`ask.open`)
+  and to the app over the bridge only (`ask.opened`, `ask.list`,
+  `ask.answer`, `ask.closed`), never into the terminal's output, the
+  event log or a push: with no app in the foreground a push says only
+  that a question came (reason `ask`, link `ask=<id>`), and it is cleared
+  once the question closes. Choices only (2 to 6 of at most 40
+  characters, a prompt of at most 500, no control or bidirectional
+  characters), one question open at a time, the first answer wins.
+  Refused to coding agents' process trees (`agent_refused`), while
+  `ask_blocked` is set (a new config key the app sets), and through a
+  run directory another user could reach. An app takes questions with
+  `watch {ask: true}`; the new error `no_answerer` says that no app
+  watching for them is in the foreground and questions are not pushed
+  (no push channel, or the new `notify.reasons.ask` off: the app turns it
+  off while the phone takes no questions). A question
+  asked in a stagent session carries it (`from.session_id`, kept while
+  the session is live), so the app shows it over that session's terminal
+  only.
+
 ## 0.41.0
 
 ### Added

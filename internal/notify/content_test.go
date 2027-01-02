@@ -43,6 +43,8 @@ var contentCases = []struct {
 		"claude could not authenticate: nobody is logged in to the GUI", "Suggested next steps"},
 	{wire.NotificationData{Title: "An agent sent a request", Body: "Open SSH Term to approve or refuse it", Reason: wire.ReasonDelegation, DelegationID: "de1e"},
 		"Open SSH Term to approve or refuse it", "An agent sent a request"},
+	{wire.NotificationData{Title: "A question arrived", Body: "Open SSH Term to answer it", Reason: wire.ReasonAsk, AskID: "a5c1d"},
+		"Open SSH Term to answer it", "A question arrived"},
 	{wire.NotificationData{Title: "SSH Term", Body: "Test notification from stagent", Reason: "test"},
 		"Test notification from stagent", "Test notification from stagent"},
 	// A reason added later says nothing until it is given its phrase.
@@ -211,15 +213,18 @@ func TestContentOfDigest(t *testing.T) {
 }
 
 // Minimal keeps what a tap opens and what a newer push replaces: the
-// session's, and one key per limit window that does not name it.
+// session's, a host question's (which Clear dismisses by its key), and one
+// key per limit window that does not name it.
 func TestMinimalKeepsLinksAndReplacing(t *testing.T) {
-	var session, usage wire.NotificationData
+	var session, usage, question wire.NotificationData
 	for _, c := range contentCases {
 		switch c.n.Reason {
 		case "needs_approval":
 			session = c.n
 		case wire.ReasonUsageLimit:
 			usage = c.n
+		case wire.ReasonAsk:
+			question = c.n
 		}
 	}
 	srv, got := recorder(t, 200)
@@ -234,6 +239,9 @@ func TestMinimalKeepsLinksAndReplacing(t *testing.T) {
 	}
 	if h := push(session); h.Get("Click") != "sshtermx://open?h="+testHostID+"&s="+testSession || h.Get("X-Sequence-ID") != testSession {
 		t.Errorf("session: Click %q sequence %q", h.Get("Click"), h.Get("X-Sequence-ID"))
+	}
+	if h := push(question); h.Get("Click") != "sshtermx://open?ask="+question.AskID+"&h="+testHostID || h.Get("X-Sequence-ID") != AskKey(question.AskID) {
+		t.Errorf("question: Click %q sequence %q", h.Get("Click"), h.Get("X-Sequence-ID"))
 	}
 	h := push(usage)
 	if h.Get("Click") != "sshtermx://open?h="+testHostID+"&u=" {

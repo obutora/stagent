@@ -305,6 +305,11 @@ type Daemon struct {
 	// session id, as resumes.json keeps them (resume.go).
 	resumes map[string]*resumeRec
 
+	// Host questions (asks.go): asking is the question shown, askWaiting
+	// those waiting behind it, oldest first.
+	asking     *askRec
+	askWaiting []*askRec
+
 	shutdown     chan struct{}
 	shutdownOnce sync.Once
 	wg           sync.WaitGroup
@@ -576,6 +581,11 @@ func (d *Daemon) restoreChat() {
 	cfg := d.eff.Notify
 	d.sender.Reconfigure(cfg)
 	for _, id := range d.sender.ChatSessions(cfg) {
+		if notify.IsAskKey(id) {
+			// A question does not outlive the daemon.
+			d.sender.ResolveChat(cfg, id)
+			continue
+		}
 		if !notify.IsSessionKey(id) {
 			continue // a schedule's or a limit window's message stays until a newer replaces it
 		}
@@ -670,6 +680,7 @@ func (d *Daemon) Shutdown() {
 			d.agentsSave = nil
 			d.saveAgentsLocked()
 		}
+		d.askStopLocked()
 		for _, r := range d.agents {
 			if r.prune != nil {
 				r.prune.Stop()
@@ -727,6 +738,9 @@ type connState struct {
 	// foreground: the app on this connection said it is in the foreground
 	// (presence.set).
 	foreground bool
+	// ask: this connection's watch takes host questions (WatchParams.Ask;
+	// never a coding agent's connection).
+	ask bool
 
 	// refusal is decided when the connection is accepted (see
 	// agentRefusal); logged is owned by the connection's handler.
@@ -788,8 +802,10 @@ func (d *Daemon) serveConn(nc net.Conn) {
 // session.resume_cancel, which book what is typed into one, relay.record
 // and relay.forget, which change the relay trace, delegation.answer,
 // which approves or refuses an agent's delegation request (ADR 0030),
-// delegation.dispose, which drops the notice of one, and browser.open,
-// which opens a page on the user's machine.
+// delegation.dispose, which drops the notice of one, browser.open,
+// which opens a page on the user's machine, and the host questions
+// (ask.open, ask.list, ask.answer): an agent asks through its harness's
+// question tool, and must neither read nor answer the user's questions.
 // Hooks, holders and readers (task.list, schedule.list included) are
 // served.
 func (d *Daemon) agentRefusal(cs *connState) *wire.Error {
@@ -816,7 +832,8 @@ func (d *Daemon) handle(ctx context.Context, cs *connState, m *wire.Msg) (any, e
 		wire.MethodSessionResumeAt, wire.MethodSessionResumeCancel,
 		wire.MethodRelayRecord, wire.MethodRelayForget,
 		wire.MethodDelegationAnswer, wire.MethodDelegationDispose,
-		wire.MethodBrowserOpen:
+		wire.MethodBrowserOpen,
+		wire.MethodAskOpen, wire.MethodAskList, wire.MethodAskAnswer:
 		if werr := d.agentRefusal(cs); werr != nil {
 			return nil, werr
 		}
@@ -834,6 +851,12 @@ func (d *Daemon) handle(ctx context.Context, cs *connState, m *wire.Msg) (any, e
 	case wire.MethodStoppedRemove, wire.MethodStoppedClaim, wire.MethodStoppedUnclaim:
 		if !stoppedServed {
 			return nil, wire.Errorf(wire.ErrUnsupported, "%s: stopped agents are kept on Linux and macOS only", m.Method)
+		}
+	}
+	switch m.Method {
+	case wire.MethodAskOpen, wire.MethodAskList, wire.MethodAskAnswer:
+		if !asksServed {
+			return nil, wire.Errorf(wire.ErrUnsupported, "%s: host questions are served on Linux and macOS only", m.Method)
 		}
 	}
 	switch m.Method {
@@ -1229,6 +1252,22 @@ func (d *Daemon) handle(ctx context.Context, cs *connState, m *wire.Msg) (any, e
 		}
 		return rpc.Async, nil
 
+	// `stagent ask` → daemon, bridge → daemon (host questions)
+	case wire.MethodAskOpen:
+		var p wire.AskOpenParams
+		if err := rpc.Decode(m, &p); err != nil {
+			return nil, err
+		}
+		return d.askOpen(cs, m.ID, p)
+	case wire.MethodAskList:
+		return d.askList(), nil
+	case wire.MethodAskAnswer:
+		var p wire.AskAnswerParams
+		if err := rpc.Decode(m, &p); err != nil {
+			return nil, err
+		}
+		return struct{}{}, d.askAnswer(p)
+
 	// install / doctor → daemon
 	case wire.MethodDaemonStatus:
 		return d.status(), nil
@@ -1259,6 +1298,8 @@ func (d *Daemon) connClosed(cs *connState) {
 		d.holderGoneLocked(cs)
 	}
 	if !d.closed {
+		// Its questions end: their caller went away.
+		d.askCallerGoneLocked(cs)
 		// A removal this connection carried on is over.
 		d.reviewTasksLocked(time.Now())
 	}
@@ -1425,6 +1466,7 @@ func (d *Daemon) watch(cs *connState, id *int64, p wire.WatchParams) {
 	d.watchers[cs] = struct{}{}
 	d.startPortsLocked()
 	d.startToolsLocked()
+	cs.ask = p.Ask && cs.refusal == nil
 }
 
 // ---------------------------------------------------------------------------
@@ -1529,6 +1571,9 @@ func (d *Daemon) configSet(patch json.RawMessage) (wire.ConfigResult, error) {
 	d.mu.Lock()
 	before := d.eff.Usage.PrivateAPI
 	d.cfg, d.eff = c, c.WithDefaults()
+	if d.eff.AskBlocked {
+		d.askBlockedLocked()
+	}
 	after := d.eff.Usage.PrivateAPI
 	d.sender.Reconfigure(d.eff.Notify)
 	d.setRulesLocked()

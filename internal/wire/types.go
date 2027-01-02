@@ -347,7 +347,8 @@ type NotificationData struct {
 	// "exited" | "terminal" (OSC/BEL from the program) | "test" | "digest" |
 	// "schedule" (a run of a schedule: ScheduleID, RunID) | "usage_limit"
 	// (a limit window: Harness, Window, ResetsAt) | "suggestion"
-	// (ReasonSuggestion).
+	// (ReasonSuggestion) | "ask" (a host question: AskID; pushed only,
+	// never an event).
 	Reason string `json:"reason"`
 	// Count > 1 for a digest folding several notifications together.
 	Count int `json:"count,omitempty"`
@@ -399,6 +400,11 @@ type NotificationData struct {
 	// sequence ID and the chat message it replaces are the request's, and
 	// the links carry dl=<id>.
 	DelegationID string `json:"delegation_id,omitempty"`
+	// AskID: a push of reason "ask" says that host question AskID came
+	// (fixed title and body, nothing of the question); its links carry
+	// ask=<id>, and ntfy's sequence ID and the chat message are the
+	// question's. Never an event.
+	AskID string `json:"ask_id,omitempty"`
 }
 
 // Approval is a pending permission request reported by a harness hook. It
@@ -624,6 +630,10 @@ type Config struct {
 	WorktreeRepos []string `json:"worktree_repos,omitempty"`
 	// Usage configures how the limit windows (上限の枠) are measured.
 	Usage UsageConfig `json:"usage"`
+	// AskBlocked: the host questions (`stagent ask`) are turned off for
+	// this host; ask.open is refused. The app sets it (このホストからの
+	// 質問を止める); coding agents cannot (config.set is refused to them).
+	AskBlocked bool `json:"ask_blocked"`
 	// Resume decides how kept shells come back after the host restarts
 	// (再開の規則; ResumeConfig).
 	Resume ResumeConfig `json:"resume"`
@@ -758,6 +768,9 @@ type NotifyReasons struct {
 	// Failed: a turn_complete at level warn, a program that reported an
 	// error (default: as TurnComplete).
 	Failed *bool `json:"failed,omitempty"`
+	// Ask: the push that a host question came (default true). The app
+	// turns it off while the phone takes no questions (ホストからの質問を受ける).
+	Ask *bool `json:"ask,omitempty"`
 }
 
 // NotifyReasons.Exited values.
@@ -901,6 +914,9 @@ func (c Config) WithDefaults() Config {
 	}
 	if nr.Delegation == nil {
 		nr.Delegation = new(true)
+	}
+	if nr.Ask == nil {
+		nr.Ask = new(true)
 	}
 	if nr.Exited == "" {
 		nr.Exited = ExitedError

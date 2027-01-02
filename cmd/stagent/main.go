@@ -9,6 +9,7 @@ import (
 	"os"
 	"runtime"
 
+	"github.com/obutora/stagent/internal/askcli"
 	"github.com/obutora/stagent/internal/attachcli"
 	"github.com/obutora/stagent/internal/bridge"
 	"github.com/obutora/stagent/internal/daemon"
@@ -66,6 +67,10 @@ const usage = `usage: stagent <command> [args]
                       keeping WSL running (.wslconfig, WSL)
   uninstall           stop / unhook / purge
   doctor              report installation state as JSON
+  ask <question> --choice V --choice V [...] [--timeout SECONDS]
+                      ask the phone a choice question (SSH Term) and print the
+                      choice picked; exit 1 closed, 2 timed out, 3 no phone can
+                      answer, 4 refused, 5 failed (Linux and macOS)
   explain (--session ID | --file SCREEN) [--harness H] [--json]
                       show which screen rule (built-in or an override in
                       ~/.ssh-term/agent/screen-rules) matched a session's
@@ -137,6 +142,8 @@ func dispatch(args []string) int {
 		return task.Main(rest)
 	case "schedule":
 		return schedagent.Main(rest)
+	case "ask":
+		return askcli.Main(rest)
 	case "version", "--version", "-v":
 		fmt.Printf("stagent %s (protocol %d, %s/%s)\n", version.Version, version.Protocol, runtime.GOOS, runtime.GOARCH)
 		return 0

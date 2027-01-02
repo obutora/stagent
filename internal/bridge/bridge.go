@@ -145,6 +145,12 @@ type Bridge struct {
 	known     map[string]bool // sessions the app knows
 	tasks     map[string]bool // tasks the app knows
 	watchLost bool            // the app's watch died with a daemon connection
+	// watchAsk: the app's watch takes host questions (WatchParams.Ask),
+	// and so does the one restored after a daemon restart. asks are the
+	// questions the app was told are open (ask.opened, ask.list), closed
+	// for it when a daemon restart lost them.
+	watchAsk bool
+	asks     map[string]bool
 	// foreground is the app's last presence.set, restored with the watch
 	// (the daemon forgets it with the connection).
 	foreground bool
@@ -176,6 +182,7 @@ func New(l *paths.Layout, w io.Writer) *Bridge {
 		known:          map[string]bool{},
 		tasks:          map[string]bool{},
 		relayRuns:      map[string]*relayRun{},
+		asks:           map[string]bool{},
 		github:         runtime.GOOS == "windows",
 		goos:           runtime.GOOS,
 		liveDirs:       liveDirs,
@@ -403,6 +410,11 @@ func (b *Bridge) hello(m *wire.Msg) (any, error) {
 	// The daemon takes delegation requests on Linux and macOS only.
 	if wire.DelegationServedOn(b.goos) {
 		caps = append(caps, wire.CapDelegation)
+	}
+	// The daemon tells a coding agent's process tree on Linux and macOS
+	// only, and refuses questions elsewhere.
+	if wire.AsksServedOn(b.goos) {
+		caps = append(caps, wire.CapAsk)
 	}
 	res := wire.HelloResult{
 		Protocol:     version.Protocol,
@@ -697,9 +709,19 @@ func (b *Bridge) forwardDaemon(m *wire.Msg) {
 		return
 	}
 	var onResult func(*wire.Msg)
-	if m.Method == wire.MethodWatch {
+	switch m.Method {
+	case wire.MethodWatch:
+		var p wire.WatchParams
+		if rpc.Decode(m, &p) == nil {
+			b.mu.Lock()
+			b.watchAsk = p.Ask
+			b.mu.Unlock()
+		}
 		onResult = func(resp *wire.Msg) { b.noteWatch(dc, resp.Result, false) }
-	} else {
+	case wire.MethodAskList:
+		onResult = func(resp *wire.Msg) { b.noteAsks(resp.Result) }
+	}
+	if m.Method != wire.MethodWatch {
 		// A lost watch comes back before the request that reconnected.
 		b.rewatch(dc)
 	}
@@ -712,6 +734,20 @@ func (b *Bridge) forwardDaemon(m *wire.Msg) {
 		}
 	}
 	b.forward(dc.c, m, wire.Errorf(wire.ErrUnavailable, "daemon connection lost"), onResult)
+}
+
+// noteAsks records the questions of an ask.list result as told to the
+// app.
+func (b *Bridge) noteAsks(result json.RawMessage) {
+	var res wire.AskListResult
+	if json.Unmarshal(result, &res) != nil {
+		return
+	}
+	b.mu.Lock()
+	for _, a := range res.Asks {
+		b.asks[a.ID] = true
+	}
+	b.mu.Unlock()
 }
 
 // daemonConn returns the daemon connection, (re)connecting lazily with dial.
@@ -797,6 +833,17 @@ func (b *Bridge) onDaemonNotify(m *wire.Msg) {
 			}
 			b.mu.Unlock()
 		}
+	case wire.NotifyAskOpened, wire.NotifyAskClosed:
+		var ref wire.AskRef
+		if json.Unmarshal(m.Params, &ref) == nil && ref.ID != "" {
+			b.mu.Lock()
+			if m.Method == wire.NotifyAskOpened {
+				b.asks[ref.ID] = true
+			} else {
+				delete(b.asks, ref.ID)
+			}
+			b.mu.Unlock()
+		}
 	}
 	b.relay(m)
 }
@@ -825,7 +872,7 @@ func (b *Bridge) noteWatch(dc *daemonConn, result json.RawMessage, publish bool)
 	for _, t := range res.Tasks {
 		currentTasks[t.ID] = true
 	}
-	var gone, goneTasks []string
+	var gone, goneTasks, goneAsks []string
 	if publish {
 		for id := range b.known {
 			if !current[id] {
@@ -837,6 +884,12 @@ func (b *Bridge) noteWatch(dc *daemonConn, result json.RawMessage, publish bool)
 				goneTasks = append(goneTasks, id)
 			}
 		}
+		// A daemon restart drops every question with its caller's
+		// connection.
+		for id := range b.asks {
+			goneAsks = append(goneAsks, id)
+		}
+		clear(b.asks)
 	}
 	b.known, b.tasks = current, currentTasks
 	b.mu.Unlock()
@@ -857,6 +910,9 @@ func (b *Bridge) noteWatch(dc *daemonConn, result json.RawMessage, publish bool)
 	}
 	for _, id := range goneTasks {
 		b.out.Notify(wire.NotifyTaskRemoved, wire.TaskRemoved{ID: id})
+	}
+	for _, id := range goneAsks {
+		b.out.Notify(wire.NotifyAskClosed, wire.AskClosed{ID: id, Reason: wire.AskReasonGone})
 	}
 	// The list may have changed meanwhile (a restarted daemon forgets it).
 	unwrapped := res.Unwrapped
@@ -915,12 +971,12 @@ func (b *Bridge) rewatch(dc *daemonConn) bool {
 	b.rewatchMu.Lock()
 	defer b.rewatchMu.Unlock()
 	b.mu.Lock()
-	lost, since := b.watchLost, b.lastSeq
+	lost, since, ask := b.watchLost, b.lastSeq, b.watchAsk
 	b.mu.Unlock()
 	if !lost {
 		return true
 	}
-	params, _ := json.Marshal(wire.WatchParams{Since: since})
+	params, _ := json.Marshal(wire.WatchParams{Since: since, Ask: ask})
 	done := make(chan bool, 1)
 	dc.c.Go(wire.MethodWatch, params, func(resp *wire.Msg) {
 		switch {

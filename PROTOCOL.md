@@ -27,7 +27,8 @@ Error codes: `bad_request`, `unknown_method`, `not_found`, `unsupported`,
 `not_size_owner`, `not_configured`, `menu_open`, `foreign_owner`,
 `agent_refused`, `not_clean`, `busy`, `refused`, `in_use`, `paste_by_hand`,
 `repo_missing`, `too_large`, `not_in_session`, `too_many`, `conflict`,
-`permission_escalation`, `closed`, `changed`, `menu_changed`.
+`permission_escalation`, `closed`, `changed`, `menu_changed`,
+`no_answerer`.
 
 `changed` (since 0.41.0): `session.restore` found the work tree not as its
 preview showed it; nothing was restored.
@@ -49,6 +50,10 @@ repository on the target host and was given neither `repo` nor `clone`;
 `not_in_session`, `too_many`, `conflict`, `permission_escalation` and
 `closed` (since 0.31.0) are `delegation.open`'s, `delegation.answer`'s
 and `delegation.dispose`'s (see "Delegation requests").
+`no_answerer`: `ask.open` found nobody who would see a host question —
+no app watching for questions is in the foreground and questions are not
+pushed (no push channel is on, or `notify.reasons.ask` is off) (see "Host
+questions").
 
 `foreign_owner`: a request that needs the daemon or a session's holder
 (any daemon or session method, `session.spawn`) found the stagent location
@@ -67,7 +72,8 @@ the connection; the daemon refuses `config.set`, `presence.set`,
 `session.end_later`, `session.end_cancel`, `session.set_muted` and
 `browser.open` (since 0.32.0), `session.set_groups` (since 0.37.0),
 `session.restore_preview` and `session.restore` (since 0.41.0),
-the methods that change tasks
+the host questions (`ask.open`, `ask.list`, `ask.answer`, since 0.42.0;
+a coding agent's watch never takes them), the methods that change tasks
 (`task.register`, `task.progress`, `task.forget`, `task.setup`,
 `task.await_setup`) and those that change
 schedules (`schedule.create`, `schedule.update`, `schedule.remove`,
@@ -285,7 +291,7 @@ Capabilities: `screen_mode`, `spawn`, `hooks`, `transcript`, `push`,
 `push_chat`, `persist`, `worktrees`, `relay`, `host_screen_binary`,
 `host_screen_tiles`, on Windows `persist_shell` and `github`, on macOS
 `host_screen_ios`, and on Linux and macOS `schedules`,
-`stopped_agents` and `delegation`.
+`stopped_agents`, `delegation` and `ask`.
 `push_chat` announces the chat destination (`notify.chat`) and
 `notify.test`'s `channels`: an older stagent stores `notify.chat` like
 any unknown key without sending to it, so an app configures chat
@@ -332,7 +338,11 @@ delegation requests: `watch`'s `delegations`, `delegation.changed`,
 `delegation.dispose` (see
 "Delegation requests"); a stagent before it answers the methods
 `unknown_method`, and on any other OS `watch`'s `delegations` is always
-empty and `delegation.open` answers `unsupported`.
+empty and `delegation.open` answers `unsupported`. `ask` (Linux and macOS, since 0.42.0) announces the host
+questions (`ask.list`, `ask.answer`, `ask.opened`, `ask.closed`, see
+"Host questions"); on any other OS the daemon answers their methods
+`unsupported`. An app takes questions with `watch`'s `ask`, which the
+bridge keeps for the watch it restores after a daemon restart.
 
 #### Creating a task (`task.create`, `stagent task run`)
 
@@ -2769,7 +2779,7 @@ max 1 MiB.
 
 | method | params | result |
 |---|---|---|
-| `watch` | `{since}` | `{sessions[], approvals[], unwrapped[], tasks[], stopped[], stopped_shells[], delegations[], suggestions?, seq, missed[], truncated}` then `event` / `session.updated` / `session.removed` / `unwrapped.updated` / `task.updated` / `task.removed` / `stopped.updated` / `delegation.changed` / `suggestion.changed` notifications |
+| `watch` | `{since, ask?}` — `ask`: this watch takes host questions (since 0.42.0, see "Host questions") | `{sessions[], approvals[], unwrapped[], tasks[], stopped[], stopped_shells[], delegations[], suggestions?, seq, missed[], truncated}` then `event` / `session.updated` / `session.removed` / `unwrapped.updated` / `task.updated` / `task.removed` / `stopped.updated` / `delegation.changed` / `suggestion.changed` notifications, and `ask.opened` / `ask.closed` with `ask` |
 | `sessions.list` | – | `{sessions[]}` |
 | `conversations.list` | `{harness?[], limit?}` | `{conversations[]}` |
 | `transcript.get` | `{session_id? \| harness+conversation_id? \| path?, limit?, before?}` | `{path, harness, messages[], cursor}`; a `path`, and the `transcript_path` a session's hooks reported, are read only in a harness's transcript directory (a session's: its harness's). A `path` elsewhere: `bad_request`; a session's elsewhere: its conversation id is looked up instead, else `not_found` |
@@ -2813,6 +2823,8 @@ max 1 MiB.
 | `delegation.list` | `{mine?}` | `{delegations[]}` — oldest first (since 0.31.0) |
 | `delegation.dispose` | `{id}` | `{delegation}` — drops the notice of a closed request that has not reached its parent (`notice.state` `disposed`); a notice not `pending` (none yet, being typed, delivered, disposed) is `closed` (since 0.31.0, see "Delegation requests"); refused to a coding agent's process tree |
 | `browser.open` | `{url, session_id?}` | `{apps}` — sends `url` (http or https, else `bad_request`) to the watching apps as `open_url`: to those whose `presence.set` says they are in the foreground when any is, else to every one; `apps` is how many (0: none watches). `session_id` is the session it was opened from. Not forwarded by the bridge: `stagent open` calls it on the daemon's socket (since 0.32.0); refused with `agent_refused` to a coding agent's process tree |
+| `ask.list` | – | `{asks[]}` — the host question open now (`HostAsk`, at most one; since 0.42.0, see "Host questions"); refused to a coding agent's process tree |
+| `ask.answer` | `{id, choice? \| dismissed?}` | `{}` — answers the open host question with one of its choices, or closes it without one (since 0.42.0, see "Host questions"); refused to a coding agent's process tree |
 
 Nothing in the protocol answers an approval: the program's own screen does
 (the PC, Claude's Remote Control, or a client typing the option's key with
@@ -2981,6 +2993,97 @@ restores it is muted from its registration on.
 A stagent before 0.29.0 answers `session.set_nickname` `unknown_method`
 and sends no `nickname`; no capability announces it (see "Versions and
 compatibility").
+
+#### Host questions (`stagent ask`)
+
+(Since 0.42.0, #1975, Linux and macOS: capability `ask`.) A host
+question (ホストからの質問) is a choice question a script on the host asks
+the phone: `stagent ask <question> --choice <value> --choice <value> …`
+(see "Command-line tools") prints the choice picked. The question goes
+from `stagent ask` to the daemon over local IPC and from the daemon to the
+app over the bridge — inside SSH — and the choice comes back the same
+way. It never goes into the terminal's output, the event log, the
+daemon's log or a push.
+
+`ask.open {prompt, choices[], timeout_ms, from {command, cwd, session_id?}}` (local
+IPC only, `stagent ask`) is answered when the question ends:
+`{choice, reason: "answered"}` for a choice, `{reason}` `dismissed` (an
+app closed it without one) or `expired` (`timeout_ms` passed; 0 is the
+default, 10 minutes). It is refused, before anything is shown:
+
+- `agent_refused` to a coding agent's process tree (ADR 0004). An agent
+  asks through its harness's question tool (see "Questions"). A command
+  that leaves the agent's tree (a double fork, `setsid`) is not told
+  apart; what a question can do is narrowed instead (below).
+- `bad_request` past the limits: 2 to 6 choices, each once; a choice of
+  1 to 40 characters (Unicode code points), a prompt of 1 to 500; no
+  text blank, nor with a control character (a line break or a tab
+  included), U+2028, U+2029 or a bidirectional control (U+061C, U+200E,
+  U+200F, U+202A–U+202E, U+2066–U+2069); `timeout_ms` at most a day.
+- `refused` while `ask_blocked` is set (the app's このホストからの質問を
+  止める; see `Config`) or when 8 questions wait already.
+- `no_answerer` when nobody would see it: no watch that takes questions
+  is in the foreground (`presence.set`; an app in the background shows
+  nothing by itself) and questions are not pushed: no push channel is on,
+  or `notify.reasons.ask` is off (the app turns it off while the phone
+  takes no questions). The same holds when a
+  waiting question's turn comes.
+- `unsupported` on any OS but Linux and macOS.
+
+What a question can do is a choice among the caller's own choices: no
+free text, no picture, no link (the app shows the prompt as plain text).
+A process that could ask could as well go on without asking, so a
+question gives it nothing new, and no data goes from the phone to the
+host.
+
+`from` is what `stagent ask` reports of its caller — the command line of
+the process that ran it and the working directory — shown to the user,
+never trusted: the daemon makes its control characters spaces and cuts
+`command` to 200 characters and `cwd` to 300. `session_id` is the stagent
+session it runs in (`$STAGENT_SESSION_ID`); the daemon keeps it only
+while that session is live, and drops it otherwise. It only says where to
+show the question: the app covers a terminal with a question's sheet only
+when the terminal is that session's, and with no terminal on the screen
+shows it over whatever is.
+
+One question is open at a time. The open question goes, as `ask.opened
+HostAsk`, to every watch that takes questions (`watch {ask: true}`: an
+app whose user takes them; never a coding agent's connection, whatever
+it asks); later ones wait behind it, oldest first, and are shown in
+turn. A waiting question's timeout runs too. `ask.list` returns the open
+one (`{asks: [HostAsk]}` or `{asks: []}`); an app calls it when it
+connects and when a push of a question opened it.
+
+`ask.answer {id, choice}` picks one of the open question's choices,
+`{id, dismissed: true}` closes it without one. The first answer is the
+only one: the question closes and every watch gets `ask.closed {id,
+reason}`. `bad_request` for an `id` that is no question id (32 lowercase
+hex characters), neither or both of `choice` and `dismissed`, or a
+`choice` the question does not have; `not_found` for a question that is
+not open — answered (on another phone too), dismissed, expired, its caller
+gone, or never shown.
+
+`ask.closed`'s `reason`: `answered`, `dismissed`, `expired`, `gone` (its
+caller went away: the script ended or was interrupted; the bridge also
+sends it for every question the app was told of when the daemon restarts,
+as a restart drops them), `refused` (`ask_blocked` was set while it was
+open: the open and waiting questions are refused).
+
+When a question opens and no watch that takes questions is in the
+foreground (`presence.set`), a push says that a question came — and
+nothing of it — on every enabled channel, whatever `notify.reasons`
+says: reason `ask`, title `<host label>: A question arrived` (`notify.lang`:
+ja `質問が届いています`, ko `질문이 도착했습니다`, zh `收到一个问题`), body
+`Open SSH Term to answer it` (ja `SSH Term を開いて答えてください`, ko
+`SSH Term을 열어 답해 주세요`, zh `请打开 SSH Term 回答`), ntfy priority
+`high` and tag `speech_balloon` (chat 💬), and the link `ask=<id>` (see
+"Click link"); the webhook's JSON carries `ask_id`. Its ntfy sequence ID
+and chat message are the question's (`ask_<id>`): when the question
+closes the push is cleared on ntfy and the chat message marked resolved.
+The in-app `notification` event is never raised for a question.
+
+A question lives in the daemon's memory only, with its caller's
+connection.
 
 **Names from the first prompt** (since 0.32.0, #2168). A session with no
 nickname gets one from its agent's first prompt (the prompt hook's
@@ -4614,7 +4717,8 @@ notification (reason `usage_limit`, since 0.19.0, #1562) links
 usage screen), a digest folding one an empty `u=` (as does any at `notify.content` `minimal`). A delegation request's
 push (reason `delegation`, since 0.31.0) links `dl=<delegation id>`
 instead of `s`, one about suggestions (reason `suggestion`, since 0.38.0)
-`sg=1`.
+`sg=1`. A host question's push (reason `ask`, since 0.42.0) links
+`ask=<id>` (`sshtermx://open?ask=…&h=…`, `#h=…&ask=…`; see "Host questions").
 
 The fragment is `h=<host_id>&s=<session id>` (form-encoded, `h` first);
 it never reaches the open page's server, but the message — link included —
@@ -4681,8 +4785,9 @@ encryption, so the daemon reduces them before they leave the host:
   default its prompt's start), no name from the program's status. In a
   worktree the folder is the source checkout's, as a worktree's own name
   may be a delegation's title. A schedule is called by its agent and
-  folder, a command one by its folder. Limit windows, suggestions and
-  delegation requests keep their titles, made of phrases and service names.
+  folder, a command one by its folder. Limit windows, suggestions,
+  delegation requests and host questions keep their titles, made of
+  phrases and service names.
 - In `project`, bodies stagent writes from its own phrases stay whole
   (`Exited with code 2`, a schedule's result, `80% used · resets at
   15:04`). In `minimal` they carry no value and no name (`Exited`, `A
@@ -4690,7 +4795,7 @@ encryption, so the daemon reduces them before they leave the host:
 - A digest of `project` lists its notifications as reduced; one of
   `minimal` has its count alone as its body (`2 approvals requested`).
 - The links stay, and with them `host_id` and the id of the session,
-  schedule and run or delegation request; so do `reason`, `level`,
+  schedule and run, delegation request or host question; so do `reason`, `level`,
   `count` and `question` (a webhook's JSON, ntfy's tags and priority, the
   emoji). In `minimal` a limit window's push drops `harness`, `window`
   and `resets_at`, links an empty `u=`, and its sequence ID is a hash.
@@ -4907,6 +5012,8 @@ not the URL), `stagent doctor`, the logs or `state/chat-messages.json`.
 | `task.removed` | `{id, kept_branch?}` — `kept_branch`: the branch `task.remove` kept (see "Removing a task") |
 | `schedule.changed` | `{id, entry?}` — `entry`: the `ScheduleEntry` now, omitted when the schedule was removed (see "Schedules") |
 | `suggestion.changed` | `SuggestionState` — the settings, the newest run or the suggestions changed (replaces the previous one; since 0.38.0, see "Suggestions") |
+| `ask.opened` | `HostAsk` — a host question opened, to a watch that takes them (since 0.42.0; see "Host questions") |
+| `ask.closed` | `{id, reason}` — a host question closed (`answered`, `dismissed`, `expired`, `gone`, `refused`; since 0.42.0) |
 | `usage.changed` | `{scanning, scanned_at?}` — new usage was counted, the first scan finished, or a limit window changed (since 0.19.0, #1559); at most once per 30 s (since 0.19.0, #1557; see "Usage", "Limit windows") |
 | `host_screen.frame` | `{seq, data, width, height}` (see "Host screen") |
 | `host_screen.state` | `{state: "live"\|"gone", title?, url?}` (see "Host screen") |
@@ -5418,17 +5525,24 @@ live_session_id?, relay?` — `relay` as `Session`'s (since 0.26.0).
 harness, conversation_id?, session_id?` — the conversation at the other
 end of a relay (see "Relay"); `at` is when it was recorded (unix ms).
 
+`HostAsk` (since 0.42.0): `id` (32 lowercase hex characters, random),
+`prompt`, `choices[]`, `from {command, cwd}`, `opened_at`, `expires_at`
+(unix ms) — an open host question (see "Host questions").
+
 `Config`: see `wire.Config` — `notify {ntfy {enabled, server, topic,
 token?}, webhook {enabled, url, headers?}, chat {enabled, url},
 debounce_ms, digest_window_ms, command_after_s,
 host_label, click_base, click_page, reasons {needs_approval, waiting_input,
-turn_complete, failed, exited, terminal, schedule, usage_limit, delegation}, lang, skip_when_claude_app_notifies, content},
+turn_complete, failed, exited, terminal, schedule, usage_limit, delegation, ask}, lang, skip_when_claude_app_notifies, content},
 retention {events_days, events_max, scrollback_days,
 scrollback_total_mib, scrollback_session_mib}, idle_after_ms,
 disable_handoff, disable_shell_browser, repos? {<source checkout>: {worktree_include?[]}},
 worktree_folder?, worktree_watch?[], worktree_repos?[], usage
 {private_api {claude, codex}}, resume {auto?, defaults?, trust?
-{<name>: rule | false}}, naming {auto}`. `usage.private_api` (both default false,
+{<name>: rule | false}}, naming {auto}, ask_blocked}`. `ask_blocked` (default
+false, since 0.42.0) turns the host questions off: `ask.open` is refused
+(`refused`), and setting it refuses the open and waiting ones (see "Host
+questions"); the app sets it. `usage.private_api` (both default false,
 since 0.19.0, #1563) turns on the private API of each harness for its
 limit windows (see "Private API"). `resume` (since 0.32.0): `auto`
 (default false) restores the kept shells by itself after a reboot,
@@ -5465,7 +5579,10 @@ an older stagent ignores the key), `usage_limit` `true` (since 0.19.0,
 #1562: a limit window passing 80% and 100%, and resetting after 100%;
 see "Limit windows"; an older stagent ignores the key), `delegation`
 `true` (since 0.31.0: a delegation request arriving; see "Delegation
-requests"; an older stagent ignores the key and pushes it); `exited` is `off`, `error`
+requests"; an older stagent ignores the key and pushes it), `ask` `true` (since
+0.42.0, #1975: that a host question came; the app sets it to whether the
+phone takes questions, and off a question is `no_answerer` unless an app
+watching for questions is in the foreground; see "Host questions"); `exited` is `off`, `error`
 (default: abnormal exits only) or `all`. `notify.lang` is `en` (default),
 `ja`, `ko` or `zh`; the app sets it to its own language.
 `notify.skip_when_claude_app_notifies` defaults to false.
@@ -6986,6 +7103,31 @@ The result is the method's result as JSON text (and
 `structuredContent`); a refusal is a tool error (`isError: true`) with
 `<code>: <message>`. Each call connects to the daemon on its own, from
 the server's process, whose parent is the agent.
+
+`stagent ask <question> --choice <value> --choice <value> [...]
+[--timeout <seconds>]` (Linux and macOS, since 0.42.0) asks the phone a
+host question (see "Host questions") and waits for it. Flags may come
+before or after the question; `--` ends them. `--timeout` is 1 to 86400
+seconds (default 600). `from` is the command line of the process that ran
+`stagent ask` (its parent: the script) and the working directory. Before
+anything is sent it creates or checks the stagent directories as every
+command does (`EnsureDirs`): a run directory in the shared temporary
+directory that another user owns, that is a symlink or that the group or
+others can enter is refused, never repaired; so is a daemon socket
+another user serves (`foreign_owner`). It starts the daemon when none
+runs. Exit status: 0 a choice was picked (printed on stdout with a
+newline), 1 the question was closed without one, 2 nobody answered in
+time, 3 no phone can answer (`no_answerer`), 4 refused — a coding agent's
+process (`agent_refused`), past the limits or a bad argument
+(`bad_request`), questions from this host turned off or too many waiting
+(`refused`), an unsafe stagent location, or Windows — and 5 failed (the
+daemon did not come up, the connection broke). The reason is on stderr.
+
+```sh
+if [ "$(stagent ask '本番に deploy する？' --choice yes --choice no)" = yes ]; then
+  ./deploy.sh
+fi
+```
 
 ## Screen rules
 

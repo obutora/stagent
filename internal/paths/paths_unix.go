@@ -55,13 +55,13 @@ func ensurePrivateDir(dir string) error {
 		return &OwnerError{Path: dir, Owner: owner}
 	}
 	if _, ok := st.Sys().(*syscall.Stat_t); !ok {
-		return fmt.Errorf("refusing to use %s: owner unknown", dir)
+		return &UnsafeDirError{Path: dir, Why: "owner unknown"}
 	}
 	if !st.IsDir() {
-		return fmt.Errorf("refusing to use %s: a symlink or not a directory", dir)
+		return &UnsafeDirError{Path: dir, Why: "a symlink or not a directory"}
 	}
 	if perm := st.Mode().Perm(); perm&0o077 != 0 {
-		return fmt.Errorf("refusing to use %s: accessible by other users (mode %04o); remove it or run chmod 700 on it", dir, perm)
+		return &UnsafeDirError{Path: dir, Why: fmt.Sprintf("accessible by other users (mode %04o); remove it or run chmod 700 on it", perm)}
 	}
 	return nil
 }
